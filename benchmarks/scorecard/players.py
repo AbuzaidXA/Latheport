@@ -559,11 +559,131 @@ def runner(path: str) -> None:
     engine.close()
 
 
+# ---- reelport (M1 start-up spike) -----------------------------------------------------------------------------------
+SPIKE = WORK / "spike"
+RP_CLASS = "reelport-video"
+kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+kernel32.GetSystemTimePreciseAsFileTime.argtypes = [ctypes.POINTER(ctypes.c_uint64)]
+
+
+def filetime_now() -> int:
+    t = ctypes.c_uint64()
+    kernel32.GetSystemTimePreciseAsFileTime(ctypes.byref(t))
+    return t.value
+
+
+class Reelport(Player):
+    """The M1 start-up spike: reelport.dll opens the window and shows the first frame (read from a raw file next
+    to the video: no demuxing, no decoding yet) on its own threads. The host starts it first thing. Writes a
+    start-up trace (ms since process creation) to self.trace_path. Does not play: seek, playing and stats are
+    not offered."""
+    name = "reelport"
+    version = "0.0.1 (M1 spike)"
+    sound_only = "the spike shows a first frame only"
+    exe: Path = Path()
+
+    def __init__(self, path: Path, flags: int = 0, raw: Path | None = None, extra: list[str] | None = None):
+        super().__init__(path)
+        logs = WORK / "logs" / "m1"
+        logs.mkdir(parents=True, exist_ok=True)
+        self.trace_path = logs / f"trace-{os.getpid()}-{time.perf_counter_ns()}.txt"
+        env = dict(os.environ, REELPORT_TRACE=str(self.trace_path))
+        cmd = [str(self.exe), "--flags", str(flags), *(["--raw", str(raw)] if raw else []), *(extra or []),
+               str(self.path)]
+        self.proc, self.job = start(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, env=env, cwd=str(WORK))
+        self.hwnd = None
+
+    def created(self) -> int | None:
+        """FILETIME the process was created (the trace's zero)."""
+        c, e, k, u = (ctypes.c_uint64() for _ in range(4))
+        if not self.proc or not kernel32.GetProcessTimes(int(self.proc._handle), *(ctypes.byref(v) for v in (c, e, k, u))):
+            return None
+        return c.value
+
+    def trace(self) -> list[tuple[float, str]]:
+        try:
+            text = self.trace_path.read_text("utf-8")
+        except OSError:
+            return []
+        out = []
+        for line in text.splitlines():
+            ms, _, name = line.partition(" ")
+            if not line.startswith("#"):
+                try:
+                    out.append((float(ms), name))
+                except ValueError:
+                    continue
+        return out
+
+    def moment(self, name: str) -> float | None:
+        return next((ms for ms, n in self.trace() if n == name), None)
+
+    def wait_moment(self, name: str, timeout: float = 10.0) -> float | None:
+        end = time.perf_counter() + timeout
+        while time.perf_counter() < end:
+            ms = self.moment(name)
+            if ms is not None:
+                return ms
+            if not self.alive():
+                return self.moment(name)
+            time.sleep(0.01)
+        return None
+
+    def check(self) -> None:
+        if not self.alive():
+            raise PlayerError(f"{self.name} quit (exit code {self.proc.returncode}) on {self.path.name}")
+        failed = [n for _, n in self.trace() if "failed" in n]
+        if failed:
+            raise PlayerError(f"{self.name}: {failed[0]} on {self.path.name}")
+
+    def video_rect(self, timeout: float = 10.0, fit: bool = True):
+        end = time.perf_counter() + timeout
+        while time.perf_counter() < end:
+            self.check()
+            for hwnd in windows_of(set(self.pids())):
+                if _class(hwnd) == RP_CLASS:
+                    x, y, w, h = client_rect(hwnd)
+                    if w >= 64 and h >= 64:
+                        self.hwnd = hwnd
+                        if fit and (w, h) != VIEW:
+                            wx, wy, ww, wh = window_rect(hwnd)
+                            place(hwnd, SPOT[0] - (x - wx), SPOT[1] - (y - wy), ww + VIEW[0] - w, wh + VIEW[1] - h)
+                            time.sleep(0.05)
+                        return client_rect(hwnd)
+            time.sleep(0.002)
+        return None
+
+    def wait_playing(self, timeout: float = 10.0) -> float:
+        raise PlayerError("the spike does not play")
+
+    def seek(self, seconds: float) -> None:
+        raise PlayerError("the spike does not seek")
+
+    def playing(self) -> bool | None:
+        return None
+
+
+class ReelportPy(Reelport):
+    """Host A: a one-folder windowed PyInstaller app with PySide6 bundled. Its first lines load reelport.dll
+    with ctypes and call rp_quickstart; then it imports PySide6, makes the QApplication and lays a translucent
+    Qt bar (the controls stand-in) over the bottom of the video window."""
+    name = "reelport-a"
+    exe = SPIKE / "hostA" / "hostA.exe"
+
+
+class ReelportNative(Reelport):
+    """Host B: a small native exe that calls rp_quickstart first thing (no Python): the floor for a native
+    launcher."""
+    name = "reelport-b"
+    exe = SPIKE / "hostB" / "reelport-host.exe"
+
+
 # ---- the list ------------------------------------------------------------------------------------------------------
-# REELPORT: the in-house player goes here as a third adapter, e.g.
-#   class Reelport(Player): name = "reelport"; ... (launch, video_rect, seek, playing, stats, close)
-# and then ADAPTERS["reelport"] = Reelport. measure.py takes --players vlc,reelport.
-ADAPTERS: dict[str, type[Player]] = {"vlc": VLC, "puretech-player": PureTech}
+# REELPORT: the in-house player's adapters. M1 (start-up spike): reelport-a and reelport-b show a first frame
+# only; benchmarks/scorecard/m1.py measures them against VLC. A playing adapter replaces them from M2 on.
+ADAPTERS: dict[str, type[Player]] = {"vlc": VLC, "puretech-player": PureTech, "reelport-a": ReelportPy,
+                                     "reelport-b": ReelportNative}
 
 
 def check(path: Path) -> None:
@@ -580,7 +700,10 @@ def check(path: Path) -> None:
                 print(f"  window {_class(top)!r} {_title(top)!r} {window_rect(top)}")
                 for child in children_of(top):
                     print(f"    child {_class(child)!r} {client_rect(child)} visible={bool(user32.IsWindowVisible(child))}")
-            p.seek(30)
+            try:
+                p.seek(30)
+            except PlayerError as e:
+                print(f"  seek: {e}")
             time.sleep(1)
             print(f"  stats={p.stats()}")
         finally:
