@@ -50,7 +50,9 @@ EXPERIMENTS = {  # rp_quickstart flags (reelport/src/lib.rs, mod flags)
     "window after device ready (device first)": 512,
     "show window after first present": 4,
     "no VIDEO_SUPPORT flag": 8,
-    "SINGLETHREADED + PREVENT_INTERNAL_THREADING": 16,
+    # flag 16 meant SINGLETHREADED + PREVENT_INTERNAL_THREADING in M1; since M2 that is the default and 16
+    # turns the driver's worker threads back on (results/m1-startup.json keeps the M1 meaning)
+    "driver worker threads on (M2 meaning of flag 16)": 16,
     "feature level 11_0 only": 32,
     "explicit adapter (DXGI factory first)": 64,
     "WARP (software, no GPU driver)": 128,

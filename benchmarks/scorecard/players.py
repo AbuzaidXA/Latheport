@@ -679,11 +679,110 @@ class ReelportNative(Reelport):
     exe = SPIKE / "hostB" / "reelport-host.exe"
 
 
+class ReelportPlayer(ReelportPy):
+    """reelport M2 in host A (PyInstaller + PySide6, the DLL called on its first line): H.264 in MP4 decoded on
+    the graphics card (D3D11VA), pictures sampled in place by the renderer, shown on vsync against the sound
+    device's clock (a stream of silence: sound is not decoded in M2). Driven through the C interface over host
+    A's --control port (seek, stats, position)."""
+    name = "reelport"
+    version = "0.0.1 (M2 zero-copy)"
+    reports_stats = True
+    sound_only = "M2 plays H.264 video in MP4 only (sound is not decoded yet)"
+    default_flags = 0
+
+    def __init__(self, path: Path, flags: int | None = None, extra: list[str] | None = None):
+        self.port = free_port()
+        self.sock: socket.socket | None = None
+        self.reader = None
+        self._lock = threading.Lock()
+        super().__init__(path, flags=self.default_flags if flags is None else flags,
+                         extra=["--control", str(self.port), *(extra or [])])
+
+    def _connect(self, timeout: float = 10.0) -> bool:
+        end = time.perf_counter() + timeout
+        while self.sock is None and time.perf_counter() < end and self.alive():
+            try:
+                self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=0.2)
+                self.sock.settimeout(5.0)
+                self.reader = self.sock.makefile("r", encoding="utf-8", newline="\n")
+            except OSError:
+                time.sleep(0.005)
+        return self.sock is not None
+
+    def command(self, text: str) -> str:
+        """One line to host A, one line back ('' when the host is gone)."""
+        with self._lock:
+            if not self._connect():
+                return ""
+            try:
+                self.sock.sendall(text.encode() + b"\n")
+                return self.reader.readline().strip()
+            except OSError:
+                return ""
+
+    def seek(self, seconds: float) -> None:
+        self.command(f"seek {seconds:.3f}")
+
+    def position(self) -> float | None:
+        reply = self.command("position")
+        return float(reply.split()[1]) if reply.startswith("POSITION ") else None
+
+    def raw_stats(self) -> dict | None:
+        reply = self.command("stats")
+        return json.loads(reply[6:]) if reply.startswith("STATS ") else None
+
+    def stats(self) -> dict | None:
+        raw = self.raw_stats()
+        if raw is None:
+            return None
+        return {"displayed": raw["shown"], "lost": raw["dropped"], "late": raw["late"], "raw": raw}
+
+    def playing(self) -> bool | None:
+        raw = self.raw_stats()
+        return None if raw is None else not raw["paused"]
+
+    def wait_playing(self, timeout: float = 10.0) -> float:
+        end = time.perf_counter() + timeout
+        while time.perf_counter() < end:
+            self.check()
+            if self.moment("first present returned") is not None:
+                return time.perf_counter()
+            time.sleep(0.005)
+        raise PlayerError(f"reelport never showed a picture on {self.path.name} in {timeout:.0f} s")
+
+    def close(self) -> None:
+        if self.sock is not None and self.alive():
+            try:
+                self.command("quit")
+                self.proc.wait(3)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if self.sock is not None:
+            self.sock.close()
+            self.sock = None
+        super().close()
+
+
+class ReelportIntel(ReelportPlayer):
+    """reelport M2 as above, decoding and drawing on the Intel graphics adapter (rp_quickstart flag 1024)."""
+    name = "reelport-intel"
+    default_flags = 1024
+
+
+class VLCSoftware(VLC):
+    """VLC 3 as above with hardware decoding off (--avcodec-hw=none): FFmpeg's software decoder in VLC."""
+    name = "vlc-sw"
+
+    def __init__(self, path: Path, extra: list[str] | None = None):
+        super().__init__(path, ["--avcodec-hw=none", *(extra or [])])
+
+
 # ---- the list ------------------------------------------------------------------------------------------------------
 # REELPORT: the in-house player's adapters. M1 (start-up spike): reelport-a and reelport-b show a first frame
-# only; benchmarks/scorecard/m1.py measures them against VLC. A playing adapter replaces them from M2 on.
-ADAPTERS: dict[str, type[Player]] = {"vlc": VLC, "puretech-player": PureTech, "reelport-a": ReelportPy,
-                                     "reelport-b": ReelportNative}
+# only (m1.py). M2 (zero-copy playback): reelport plays H.264 in MP4 in host A (m2.py).
+ADAPTERS: dict[str, type[Player]] = {"vlc": VLC, "vlc-sw": VLCSoftware, "puretech-player": PureTech,
+                                     "reelport": ReelportPlayer, "reelport-intel": ReelportIntel,
+                                     "reelport-a": ReelportPy, "reelport-b": ReelportNative}
 
 
 def check(path: Path) -> None:
