@@ -769,6 +769,13 @@ class ReelportIntel(ReelportPlayer):
     default_flags = 1024
 
 
+class ReelportSoftware(ReelportPlayer):
+    """reelport as above with its own software H.264 decoder (rp_quickstart flag 2048): decoding on the
+    processor, each picture shown copied to a texture for the same renderer."""
+    name = "reelport-sw"
+    default_flags = 2048
+
+
 class VLCSoftware(VLC):
     """VLC 3 as above with hardware decoding off (--avcodec-hw=none): FFmpeg's software decoder in VLC."""
     name = "vlc-sw"
@@ -780,8 +787,10 @@ class VLCSoftware(VLC):
 # ---- the list ------------------------------------------------------------------------------------------------------
 # REELPORT: the in-house player's adapters. M1 (start-up spike): reelport-a and reelport-b show a first frame
 # only (m1.py). M2 (zero-copy playback): reelport plays H.264 in MP4 in host A (m2.py).
+# M3 (software H.264): reelport-sw is the same player with its own decoder on the processor (m3.py).
 ADAPTERS: dict[str, type[Player]] = {"vlc": VLC, "vlc-sw": VLCSoftware, "puretech-player": PureTech,
                                      "reelport": ReelportPlayer, "reelport-intel": ReelportIntel,
+                                     "reelport-sw": ReelportSoftware,
                                      "reelport-a": ReelportPy, "reelport-b": ReelportNative}
 
 
