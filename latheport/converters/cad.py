@@ -29,14 +29,27 @@ def _mesh_cad(src: Path, dst: Path, src_fmt: str) -> None:
     # an .igs, a file given the wrong extension) is read as what it is
     local = dst.parent / f"input.{src_fmt}"
     shutil.copyfile(src, local)
+    try:
+        _mesh(gmsh, local, dst, sew=True)
+    except ConversionError as first:
+        # sewing spoils some parts gmsh meshes as they are stored (a plain sphere, a block with rounded
+        # edges: "The 1D mesh seems not to be forming a closed loop"), so start again without it. A file
+        # that fails both ways keeps its first message.
+        try:
+            _mesh(gmsh, local, dst, sew=False)
+        except ConversionError:
+            raise first from first.__cause__
+
+
+def _mesh(gmsh, local: Path, dst: Path, sew: bool) -> None:
     gmsh.initialize(interruptible=False)  # no signal handlers: we may be on a worker thread
     try:
         gmsh.option.setNumber("General.Terminal", 0)
         # IGES (and some STEP exports) store loose faces: sew them into closed solids
-        gmsh.option.setNumber("Geometry.OCCSewFaces", 1)
-        gmsh.option.setNumber("Geometry.OCCMakeSolids", 1)
+        gmsh.option.setNumber("Geometry.OCCSewFaces", int(sew))
+        gmsh.option.setNumber("Geometry.OCCMakeSolids", int(sew))
         gmsh.model.add("part")
-        gmsh.model.occ.importShapes(str(local))
+        gmsh.model.occ.importShapes(str(local))  # sews and makes solids when those options are on
         gmsh.model.occ.synchronize()
         if not gmsh.model.getEntities(3):
             # surfaces only (typical IGES): make neighbouring faces share edges -> watertight mesh.

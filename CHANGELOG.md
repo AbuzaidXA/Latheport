@@ -2,6 +2,10 @@
 
 Newest first. Each entry is dated by when it landed.
 
+## Unreleased
+
+- **Fixed: STEP, IGES and BREP parts refused with "The 1D mesh seems not to be forming a closed loop"** (or "Impossible to mesh periodic surface"), a plain sphere among them. Latheport sews a part's faces into solids before meshing it, and that step spoiled parts that were fine as stored. Now, when it fails, the part is meshed again as it is stored. Of 49 test parts (21 simple shapes and 28 of NIST's test models), 47 convert instead of 28, all 19 new ones as closed meshes; the 28 that converted before come out byte for byte the same. The 3D view opens these parts too.
+
 ## 2026-11-12: Latheport 1.5.1, faster 7z, Open with Latheport, fixes for the move from ConvertAll
 
 In numbers (the built 1.5.0 and 1.5.1 taking turns on the same PC): Latheport's own 78 MB download from zip to 7z in 11.2 s and 10.8 s instead of 60.2 s and 59.4 s, 5.4 times faster. Updating from 1.5.0 with *Update now*: the new window was up 10 s after the old one opened.

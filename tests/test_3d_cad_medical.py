@@ -104,6 +104,62 @@ def test_step_chains_to_other_mesh_formats(cad_parts, tmp_path):
     assert _scene_stats(convert(cad_parts / "part.step", "3mf", out_dir=tmp_path))[1] > 100
 
 
+@pytest.fixture(scope="module")
+def unsewn_parts(tmp_path_factory):
+    """{name: (STEP file, volume)} of a sphere and a block with rounded edges: parts gmsh meshes as they
+    are stored but not once it has sewn their faces, plus a lone circle, which has no surface at all."""
+    gmsh = pytest.importorskip("gmsh")
+    d = tmp_path_factory.mktemp("unsewn")
+    parts = {}
+    for name in ("sphere", "rounded_block", "circle"):
+        gmsh.initialize(interruptible=False)
+        try:
+            gmsh.option.setNumber("General.Terminal", 0)
+            volume = 0.0
+            if name == "circle":
+                gmsh.model.occ.addCircle(0, 0, 0, 10)
+            elif name == "sphere":
+                volume = gmsh.model.occ.getMass(3, gmsh.model.occ.addSphere(0, 0, 0, 10))
+            else:
+                box = gmsh.model.occ.addBox(0, 0, 0, 40, 30, 20)
+                gmsh.model.occ.synchronize()
+                edges = [tag for _, tag in gmsh.model.getEntities(1)]
+                volume = gmsh.model.occ.getMass(3, gmsh.model.occ.fillet([box], edges, [3])[0][1])
+            gmsh.model.occ.synchronize()
+            gmsh.write(str(d / f"{name}.step"))
+            parts[name] = (d / f"{name}.step", volume)
+        finally:
+            gmsh.finalize()
+    return parts
+
+
+@pytest.mark.parametrize("name", ["sphere", "rounded_block"])
+def test_step_that_sewing_spoils_still_converts(unsewn_parts, tmp_path, name):
+    """Sewn first, as every part is; when that fails, meshed again as stored."""
+    src, volume = unsewn_parts[name]
+    mesh = trimesh.load(convert(src, "stl", out_dir=tmp_path))
+    assert mesh.is_watertight
+    assert mesh.volume == pytest.approx(volume, rel=0.02)
+
+
+def test_step_that_sewing_spoils_shows_in_the_viewer(unsewn_parts):
+    from latheport import viewer
+    model = viewer.flatten(viewer.load_scene(unsewn_parts["sphere"][0], "step"), "step")
+    assert model.triangle_count > 100
+    assert np.allclose(model.hi - model.lo, 20, atol=0.2)
+
+
+def test_broken_step_is_still_refused(unsewn_parts, tmp_path):
+    """Trying twice doesn't let a bad file through, and it keeps the message of the first try."""
+    whole = unsewn_parts["sphere"][0].read_bytes()
+    cut = tmp_path / "cut.step"
+    cut.write_bytes(whole[:len(whole) // 2])  # stops in the middle of its data
+    with pytest.raises(ConversionError, match="Couldn't mesh this CAD file: .*[Cc]ould not read"):
+        convert(cut, "stl", out_dir=tmp_path / "cut")
+    with pytest.raises(ConversionError, match="^No surfaces found in this CAD file$"):
+        convert(unsewn_parts["circle"][0], "stl", out_dir=tmp_path / "circle")
+
+
 def test_dxf_renders(tmp_path):
     import ezdxf
     doc = ezdxf.new()
