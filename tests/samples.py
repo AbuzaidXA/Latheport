@@ -878,18 +878,11 @@ class Samples:
             ttc.save(p)
             return p
         # 3D & CAD & medical
-        if fmt in ("glb", "gltf", "stl", "obj", "ply", "off", "3mf", "dae"):
-            import trimesh
-            box = trimesh.creation.box((2, 2, 2))
-            ball = trimesh.creation.icosphere(1)
-            ball.apply_translation((4, 0, 0))
-            scene = trimesh.Scene({"box": box, "ball": ball})
-            if fmt == "gltf":
-                files = trimesh.exchange.gltf.export_gltf(scene, embed_buffers=True)
-                p.write_bytes(next(v for k, v in files.items() if k.endswith(".gltf")))
-            else:
-                out = (scene if fmt in ("glb", "3mf", "obj", "ply", "stl") else scene.to_mesh()).export(file_type=fmt)
-                p.write_bytes(out.encode() if isinstance(out, str) else out)
+        if fmt in ("glb", "gltf", "stl", "obj", "ply", "off", "3mf", "dae"):  # a box and a ball beside it
+            import meshport
+
+            from .meshkit import two_parts
+            meshport.save(two_parts(1), p, fmt)
             return p
         if fmt in ("fbx", "usd", "usdz", "abc"):
             import meshport
@@ -898,16 +891,9 @@ class Samples:
         if fmt == "blend":  # saved by Blender 5.1: five parts, one with a packed texture
             shutil.copyfile(Path(__file__).parent / "data" / "sample.blend", p)
             return p
-        if fmt in ("step", "iges", "brep"):
-            import gmsh
-            gmsh.initialize(interruptible=False)
-            try:
-                gmsh.option.setNumber("General.Terminal", 0)
-                gmsh.model.occ.addBox(0, 0, 0, 40, 30, 5)
-                gmsh.model.occ.synchronize()
-                gmsh.write(str(p))
-            finally:
-                gmsh.finalize()
+        if fmt in ("step", "iges", "brep"):  # written by hand: a plate with two pins, and a block
+            name = {"step": "fixture.step", "iges": "block.iges", "brep": "block.brep"}[fmt]
+            shutil.copyfile(Path(__file__).parent / "data" / "cad" / name, p)
             return p
         if fmt == "3ds":
             import meshport

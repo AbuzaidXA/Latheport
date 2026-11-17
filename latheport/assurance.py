@@ -26,8 +26,8 @@ PIXEL_LIMIT = 64_000_000     # nor are bigger pictures decoded to look for trans
 DATA_LIMIT = 50 * 2**20
 
 PIXPORT_READ = {"dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "xcf", "exr", "hdr", "jxl"}
-MESHPORT_READ = {"glb", "gltf", "fbx", "3ds", "usd", "usdz", "abc", "blend"}
-TRIMESH_READ = {"stl", "obj", "ply", "off", "3mf", "dae"}
+MESHPORT_READ = {"stl", "obj", "ply", "off", "glb", "gltf", "3mf", "dae", "fbx", "3ds", "usd", "usdz", "abc", "blend"}
+NO_UNIT = {"obj", "ply", "off"}  # their size isn't checked: they name no unit (see converters/models.py)
 PAGED = {"pdf", "xps", "oxps"}
 WORDS_IN = {"pdf", "docx", "odt", "rtf", "txt", "md", "html"}  # documents bookport counts words in too
 NATIVE_ARCHIVES = {"zip", "tar", "tar.gz", "tar.bz2", "tar.xz", "7z"} | {"cbz", "cbt", "cb7"}
@@ -89,8 +89,6 @@ def _reader(fmt: str):
         return _media if _ffprobe() else None
     if fmt in MESHPORT_READ:
         return _meshport
-    if fmt in TRIMESH_READ:
-        return _trimesh
     from .converters import data
     if fmt in data.TREE | data.TABLE:
         return _data
@@ -230,28 +228,8 @@ def _meshport(path: Path, fmt: str) -> dict:
     if rig:
         registry.keep(path, fmt, "bent scene", bent)
     bounds = bent.bounds()  # a rig's size is where its skeleton holds it
-    if bounds is not None:
+    if bounds is not None and fmt not in NO_UNIT:  # in metres, whatever unit the file is in
         facts["size"] = round(float(np.linalg.norm(np.subtract(bounds[1], bounds[0]))), 6)
-    return facts
-
-
-def _trimesh(path: Path, fmt: str) -> dict:
-    import numpy as np
-    import trimesh
-    scene = trimesh.load_scene(str(path))
-    registry.keep(path, fmt, "trimesh scene", scene)
-    nodes = scene.graph.nodes_geometry
-    triangles = sum(len(getattr(scene.geometry[scene.graph[n][1]], "faces", ())) for n in nodes)
-    if not triangles:
-        raise Unreadable("it has no 3D geometry")
-    parts = len(nodes)
-    if fmt == "obj":  # trimesh joins an OBJ's objects into one as it reads them: count them in the text
-        with path.open("rb") as f:
-            names = {line.split(maxsplit=1)[-1].strip() for line in f if line.startswith((b"o ", b"g "))}
-        parts = max(len(names), 1)
-    facts = {"parts": parts, "triangles": triangles}
-    if scene.bounds is not None:
-        facts["size"] = round(float(np.linalg.norm(scene.bounds[1] - scene.bounds[0])), 6)
     return facts
 
 
@@ -582,10 +560,10 @@ TOOLS = {
     "pillow_convert": "Pillow", "trace_to_svg": "vtracer", "pages_to_images": "PDFium", "svg_to_image": "Qt",
     "xps_to_pdf": "Qt", "svg_to_pdf": "Qt", "to_text": "PDFium", "html_to_pdf": "bookport",
     "illustrator_to_pdf": "PDFium", "comic_to_pdf": "PDFium", "folder_to_pdf": "PDFium", "pdf_to_comic": "PDFium",
-    "cad_to_stl": "gmsh",
+    "cad_to_mesh": "meshport",
     "dxf_render": "ezdxf", "vectors_to_dxf": "ezdxf", "font_convert": "fontTools", "split_collection": "fontTools",
     "pysubs2_convert": "pysubs2", "srt_vtt": "Latheport", "dicom_to_image": "pydicom", "dicom_to_json": "pydicom",
-    "mesh_convert": "trimesh", "meshport_convert": "meshport", "meshport_to_files": "meshport",
+    "model_convert": "meshport",
     "markdown_to_html": "Markdown", "docx_to_html": "mammoth", "ipynb_to_html": "Markdown",
     "book_convert": "bookport", "comic_to_book": "bookport",
 }

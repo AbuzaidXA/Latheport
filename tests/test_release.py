@@ -47,10 +47,10 @@ def test_licenses_folder_has_every_component_and_refuses_one_without_a_license(t
     assert rel.write_licenses(tmp_path / "again", bare) == ["mystery 1.0"]
 
 
-BUILT_IN = ["ezdxf", "ezdxf.addons.drawing", "ezdxf.addons.drawing.svg", "ezdxf.recover", "trimesh", "pydicom",
+BUILT_IN = ["ezdxf", "ezdxf.addons.drawing", "ezdxf.addons.drawing.svg", "ezdxf.recover", "pydicom",
             "py7zr", "openpyxl", "mammoth", "markdown", "markdownify", "bs4", "pysubs2", "fontTools.ttLib", "PIL.Image",
             "pillow_heif", "pypdfium2", "meshport", "bookport", "packport", "vtracer", "pycdlib", "olefile", "puremagic",
-            "yaml", "tomli_w", "lxml.etree", "networkx", "lz4.frame", "brotli", "numpy", "PySide6.QtSvg",
+            "yaml", "tomli_w", "lz4.frame", "brotli", "numpy", "PySide6.QtSvg",
             "latheport.converters", "latheport.pdfium", "latheport.qtdraw"]
 
 

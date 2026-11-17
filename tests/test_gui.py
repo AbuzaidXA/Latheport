@@ -362,7 +362,7 @@ def test_dropping_a_model_previews_it(window, app, samples):
 
 def test_cad_parts_preview_too(window, app, samples):
     panel = _preview(window, app, samples("step"))
-    assert panel.model is not None and panel.model.units == ""
+    assert panel.model is not None and panel.model.units == "mm"
 
 
 def test_several_files_get_no_preview(window, app, samples):
@@ -449,11 +449,11 @@ def test_chip_tooltip_names_the_route_through_pdf(window, samples):
 def test_status_and_details_after_a_lossy_conversion(window, tmp_path):
     import json
 
-    import trimesh
-    a, b = trimesh.creation.box(), trimesh.creation.icosphere()
-    b.apply_translation([3, 0, 0])
+    import meshport
+
+    from .meshkit import two_parts
     glb = tmp_path / "two.glb"
-    glb.write_bytes(trimesh.Scene({"box": a, "ball": b}).export(file_type="glb"))
+    meshport.save(two_parts(), glb)
     window.set_files([glb])
     window.picker.set_current("stl")
     assert run(window)
@@ -463,7 +463,7 @@ def test_status_and_details_after_a_lossy_conversion(window, tmp_path):
     assert not window.details_btn.isHidden()
     dialog = window.show_details()
     texts = [w.text() for w in dialog.findChildren(gui.QLabel)]
-    assert any("GLB → STL via trimesh" in t for t in texts) and "As noted" in texts
+    assert any("GLB → STL via meshport" in t for t in texts) and "As noted" in texts
     report = json.loads(dialog.copy())
     assert report[0]["target"] == "stl" and report[0]["warnings"] == []
     assert json.loads(gui.QGuiApplication.clipboard().text()) == report

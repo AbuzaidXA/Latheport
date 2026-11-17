@@ -25,8 +25,8 @@ def homes(tmp_path, monkeypatch):
 
 
 def _old_downloads(local):
-    (local / "ConvertAll" / "engines" / "gmsh").mkdir(parents=True)
-    (local / "ConvertAll" / "engines" / "gmsh" / "gmsh.py").write_text("# gmsh", encoding="utf-8")
+    (local / "ConvertAll" / "engines" / "onnxruntime").mkdir(parents=True)
+    (local / "ConvertAll" / "engines" / "onnxruntime" / "onnxruntime.dll").write_text("# runtime", encoding="utf-8")
     (local / "ConvertAll" / "models" / "ocr").mkdir(parents=True)
     (local / "ConvertAll" / "models" / "ocr" / "read.onnx").write_bytes(b"\x08model" * 1000)
 
@@ -39,7 +39,7 @@ def test_presets_and_downloads_come_along_once(homes):
     assert sorted(migrate.carry_files()) == ["engines", "models", "presets"]
     assert (roam / "Latheport" / "presets.json").read_text(encoding="utf-8") == '{"Web": {"format": "webp"}}'
     assert (roam / "ConvertAll" / "presets.json").exists()  # copied: ConvertAll keeps its own
-    assert (local / "Latheport" / "engines" / "gmsh" / "gmsh.py").read_text(encoding="utf-8") == "# gmsh"
+    assert (local / "Latheport" / "engines" / "onnxruntime" / "onnxruntime.dll").read_text(encoding="utf-8") == "# runtime"
     assert (local / "Latheport" / "models" / "ocr" / "read.onnx").read_bytes() == b"\x08model" * 1000
     assert not (local / "ConvertAll" / "engines").exists()  # moved, not copied: hundreds of MB
     assert migrate.carry_files() == []  # the second time there's nothing to do
@@ -54,7 +54,7 @@ def test_nothing_of_latheports_own_is_overwritten(homes):
     (local / "Latheport" / "engines").mkdir(parents=True)
     assert migrate.carry_files() == ["models"]
     assert (roam / "Latheport" / "presets.json").read_text(encoding="utf-8") == "Latheport"
-    assert (local / "ConvertAll" / "engines" / "gmsh" / "gmsh.py").exists()  # left where it was
+    assert (local / "ConvertAll" / "engines" / "onnxruntime" / "onnxruntime.dll").exists()  # left where it was
 
 
 def test_a_run_from_source_or_a_test_moves_nothing(homes):
@@ -62,7 +62,7 @@ def test_a_run_from_source_or_a_test_moves_nothing(homes):
     _old_downloads(local)
     assert not migrate.installed()
     assert migrate.at_start() == []
-    assert (local / "ConvertAll" / "engines" / "gmsh" / "gmsh.py").exists()
+    assert (local / "ConvertAll" / "engines" / "onnxruntime" / "onnxruntime.dll").exists()
 
 
 def test_settings_come_along_without_replacing_latheports_own(tmp_path):

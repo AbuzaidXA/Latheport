@@ -9,12 +9,13 @@ import time
 import zipfile
 
 import pytest
-import trimesh
 from PIL import Image
 
 from latheport import cancel, engines, pipeline, registry
 from latheport.converters import documents
 from latheport.errors import ConversionError
+
+from . import meshkit
 
 
 def _alive(pid: int) -> bool:
@@ -297,7 +298,7 @@ def show(self):
         self.start_update()
     elif what.startswith("install"):
         dialog = gui.EnginesDialog(self)
-        dialog._install("gmsh", gui.QPushButton())
+        dialog._install("ffmpeg", gui.QPushButton())
         if what == "install, dialog closed":
             dialog.deleteLater()
     close_when_started()
@@ -316,7 +317,8 @@ def test_closing_the_window_while_a_thread_is_busy_exits_cleanly(tmp_path, what,
     picture = tmp_path / "a.png"
     Image.new("RGB", (8, 8)).save(picture)
     model = tmp_path / "a.glb"
-    trimesh.creation.box().export(model)
+    import meshport
+    meshport.save(meshport.Scene([meshkit.node(meshkit.box())]), model)
     files = {"thumbnail": [str(picture)], "3D preview": ["--view", str(model)]}.get(what, [])
     flag, ini, script = tmp_path / "started", tmp_path / "settings.ini", tmp_path / "driver.py"
     script.write_text(CLOSE_DRIVER, encoding="utf-8")
