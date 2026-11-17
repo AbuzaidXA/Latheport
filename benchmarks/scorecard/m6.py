@@ -1,24 +1,29 @@
-"""M6 stage 1: Matroska/WebM and the other codecs on the graphics card. reelport (its own MP4 and Matroska
-readers, D3D11VA decoding of H.264, HEVC, VP9 and AV1 where it can, pictures sampled in place) against VLC
-3.0.24 with its defaults (hardware decoding) on every video of the corpus, with the black backdrop behind
-the players.
+"""M6: Matroska/WebM and the other codecs on the graphics card (stage 2: AV1). reelport (its own MP4 and
+Matroska readers, D3D11VA decoding of H.264, HEVC and AV1, pictures sampled in place) against VLC 3.0.24 with
+its defaults (hardware decoding) on every video of the corpus, with the black backdrop behind the players.
 
-    python benchmarks/scorecard/m6.py clips                      (10-bit test clips into work/m6/clips, FFmpeg)
+    python benchmarks/scorecard/m6.py clips                      (test clips into work/m6/clips, FFmpeg)
     python benchmarks/scorecard/m6.py frames [--only hevc,av1]   (decoded frames against FFmpeg's; no screen)
     python benchmarks/scorecard/m6.py run [--runs 9] [--seconds 55] [--skip controls,first,seek,steady,clock]
         [--only hevc-1080p30] [--out benchmarks/scorecard/results/m6-codecs.json]
 
 frames   For each corpus video reelport plays and each 10-bit clip: 300 frames from the start and 50 from each of
-         three mid-GOP seek points (450 per file), decoded by reelport.dll (rp_decode_frames: copied to a
-         staging texture for this test only, NV12 or P010) and by FFmpeg (-pix_fmt nv12 or p010le), compared byte
-         for byte; the corpus' own reference frames (<stem>.first.nv12, <stem>.at5s.nv12) too. Controls: the
-         comparison against the next frame must fail; each frame's time code (read from its own pixels) must
-         match its timestamp; a device without a video decoder (WARP) must not give frames of the new codecs.
+         three mid-GOP seek points (450 per file); for the short AV1 feature clips (superres, loop restoration,
+         segmentation, odd sizes, WebM, a live recording, film grain) 60 from the start and 20 mid-GOP. Decoded by
+         reelport.dll (rp_decode_frames: copied to a staging texture for this test only, NV12 or P010) and by
+         FFmpeg (-pix_fmt nv12 or p010le), compared byte for byte; once per file also against FFmpeg decoding
+         from frame 0 without seeking, the frames picked by number; the corpus' own reference frames too.
+         Controls: the comparison against the next frame must fail; each frame's time code (read from its own
+         pixels) must match its timestamp, or be the code FFmpeg's identical frame shows (a code the encoder
+         blurred: counted apart, as is a clip without a time code); a device without a video decoder (WARP) must
+         not give frames of the new codecs. Film grain: compared with FFmpeg's frames with and without grain.
 run      Per file, players taking turns: first frame (warm launches, the order flipping each run), seek (8 seeks
          per session: first picture and exact second read off the screen), steady (CPU by cycle counts over
          --seconds, private memory, shown/dropped/late) and, for reelport on the new codecs, clock (the time code
-         on screen against rp_position for 20 s, as m2.py). A file reelport cannot play yet is written down as
-         "not played" with its message (VLC is still measured), not as a failure.
+         on screen against rp_position for 20 s, as m2.py). Every time code read first checks that the window
+         under it is the measured player's (WindowFromPoint and its owner process); a read of another window is
+         set aside as not tested. A file reelport cannot play yet is written down as "not played" with its
+         message (VLC is still measured), not as a failure.
 Each command keeps the other's section of the JSON. Every process this script starts (players, FFmpeg) runs
 inside one job with a memory cap."""
 
@@ -74,6 +79,39 @@ CLIP_ARGS = {
 REMUX = {"hevc-1080p30-live.mkv": "hevc-1080p30.mkv", "h264-1080p30.mkv": "h264-1080p30.mp4"}
 REMUX_ARGS = {"hevc-1080p30-live.mkv": ["-live", "1"], "h264-1080p30.mkv": []}
 
+# AV1 clips (stage 2; FFmpeg as a black box, testsrc2 without a time code, 30 fps): other encoders and frame
+# structures (libaom; SVT-AV1 random access and low delay; a keyframe each 2 s), and the coding tools the corpus
+# does not use (a keyframe each second): name -> FFmpeg arguments after -y, in the order they are made
+_SRC360 = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30"]
+_SRC642 = ["-f", "lavfi", "-i", "testsrc2=size=642x362:rate=30"]
+_SRC4S = ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=4"]
+AV1_CLIPS = {
+    "av1-aom-360p.mp4": [*_SRC4S, "-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "40", "-g", "60"],
+    "av1-svt-lowdelay-360p.mp4": [*_SRC4S, "-c:v", "libsvtav1", "-preset", "10", "-crf", "40", "-g", "60", "-svtav1-params",
+                                  "pred-struct=1:lp=4"],
+    "av1-svt-360p.mp4": [*_SRC4S, "-c:v", "libsvtav1", "-preset", "10", "-crf", "40", "-g", "60", "-svtav1-params", "lp=4"],
+    "av1-aom-tools-360p.mp4": [*_SRC360, "-frames:v", "90", "-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "36", "-g", "30",
+                               "-tile-columns", "1", "-tile-rows", "1", "-aom-params",
+                               "enable-restoration=1:enable-qm=1:aq-mode=1:deltaq-mode=1", "-pix_fmt", "yuv420p"],
+    "av1-svt-superres-360p.mp4": [*_SRC360, "-frames:v", "90", "-c:v", "libsvtav1", "-preset", "10", "-crf", "36", "-g", "30",
+                                  "-svtav1-params", "superres-mode=1:superres-denom=12:superres-kf-denom=12",
+                                  "-pix_fmt", "yuv420p"],
+    "av1-svt-lr-360p.mp4": [*_SRC360, "-frames:v", "60", "-c:v", "libsvtav1", "-preset", "4", "-crf", "36", "-g", "30",
+                            "-svtav1-params", "enable-restoration=1:lp=4", "-pix_fmt", "yuv420p"],
+    "av1-aom-642x362.webm": [*_SRC642, "-frames:v", "90", "-c:v", "libaom-av1", "-cpu-used", "8", "-crf", "36", "-g", "30",
+                             "-pix_fmt", "yuv420p"],
+    "av1-svt10-642x362.mkv": [*_SRC642, "-frames:v", "90", "-c:v", "libsvtav1", "-preset", "10", "-crf", "36", "-g", "30",
+                              "-pix_fmt", "yuv420p10le"],
+    "av1-svt-360p-live.mkv": ["-i", str(CLIPS / "av1-svt-360p.mp4"), "-map", "0:v", "-c", "copy", "-live", "1",
+                              "-f", "matroska"],
+    "av1-svt-grain-720p.mp4": ["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30,noise=alls=20:allf=t", "-frames:v",
+                               "120", "-c:v", "libsvtav1", "-preset", "8", "-crf", "35", "-g", "60", "-svtav1-params",
+                               "film-grain=10", "-pix_fmt", "yuv420p"],
+}
+AV1_SEGMENTS = ((0.0, 60), (1.1, 20))                  # 1.1 s: frame 33, mid-GOP
+GRAIN_CLIPS = ("av1-svt-grain-720p.mp4",)
+NO_GRAIN = ["-export_side_data", "film_grain"]         # FFmpeg's AV1 decoder then leaves the grain out
+
 
 def cap_memory(gb: int) -> None:
     """Puts this process (and so every process it starts) in a job whose total committed memory is capped."""
@@ -126,6 +164,12 @@ def clips() -> None:
             subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(CORPUS / source), "-map", "0:v",
                             "-c", "copy", *REMUX_ARGS[name], str(path)], check=True)
         print(f"{name}: {path.stat().st_size} bytes (video of {source}, copied)", flush=True)
+    for name, args in AV1_CLIPS.items():
+        path = CLIPS / name
+        if not path.exists():
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-threads", "4", *args, str(path)],
+                           check=True, creationflags=0x00004000)
+        print(f"{name}: {path.stat().st_size} bytes", flush=True)
 
 
 def m1_code_filter(w: int, h: int, fps: int) -> str:
@@ -134,15 +178,21 @@ def m1_code_filter(w: int, h: int, fps: int) -> str:
 
 
 # ---- frames against FFmpeg ---------------------------------------------------------------------------------------
-def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0) -> dict:
-    """reelport's frames against FFmpeg's from `start`, byte for byte (NV12 for 8 bits, P010 for 10)."""
+def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0, ffargs: list[str] | None = None,
+            noseek: bool = False) -> dict:
+    """reelport's frames against FFmpeg's from `start`, byte for byte (NV12 for 8 bits, P010 for 10). noseek: FFmpeg
+    decodes from frame 0 and the frames are picked by number (no seeking on FFmpeg's side). ffargs: FFmpeg input
+    options (NO_GRAIN)."""
     import numpy as np
     w, h = v["width"], v["height"]
     num, _, den = v["fps"].partition("/")
     fps = float(num) / float(den or 1)
     deep = "10" in v["pix_fmt"]
     size = w * h * 3 // 2 * (2 if deep else 1)
-    ff = subprocess.Popen(["ffmpeg", "-v", "error", "-threads", "6", "-ss", f"{start}", "-i", str(path),
+    first = round(start * fps)
+    where = ["-i", str(path), "-vf", f"select=gte(n\\,{first})", "-fps_mode", "passthrough"] if noseek else \
+        ["-ss", f"{start}", "-i", str(path)]
+    ff = subprocess.Popen(["ffmpeg", "-v", "error", "-threads", "6", *(ffargs or []), *where,
                            "-frames:v", str(count + 1), "-f", "rawvideo", "-pix_fmt", "p010le" if deep else "nv12", "-"],
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     refs: list = []
@@ -154,9 +204,12 @@ def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0) 
         return refs[i]
     out = {"file": path.name, "start_s": start, "frames_asked": count, "flags": flags, "max_diff": 0,
            "frames_compared": 0, "frames_differing": 0, "next_frame_min_diff": None, "timecode_mismatches": [],
-           "pts_mismatches": [], "size_mismatches": 0, "format": "P010" if deep else "NV12"}
+           "timecode_checked": 0, "timecode_unreadable": 0, "pts_mismatches": [], "size_mismatches": 0,
+           "format": "P010" if deep else "NV12", "ffmpeg": "from frame 0, frames picked by number" if noseek else
+           f"-ss {start}", "ffmpeg_args": ffargs or [], "mean_abs_diff": 0.0}
     # Matroska keeps times in milliseconds (the corpus' timestamp scale): allow that rounding
     tol = 0.0006 if path.suffix in (".mkv", ".webm") else 1e-6
+    mean_sum = [0.0]
 
     def each(ctx, i, pts, data, n, fw, fh):
         ours = np.ctypeslib.as_array(data, (n,))
@@ -165,10 +218,12 @@ def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0) 
             return 0
         r0, r1 = ref(i), ref(i + 1)
         if r0 is not None:
-            d = int(np.abs(ours.astype(np.int32) - r0.astype(np.int32)).max())
+            diff = np.abs(ours.astype(np.int32) - r0.astype(np.int32))
+            d = int(diff.max())
             out["max_diff"] = max(out["max_diff"], d)
             out["frames_compared"] += 1
             out["frames_differing"] += d > 0
+            mean_sum[0] += float(diff.mean())
         if r1 is not None:
             d1 = int(np.abs(ours.astype(np.int32) - r1.astype(np.int32)).max())
             out["next_frame_min_diff"] = d1 if out["next_frame_min_diff"] is None else min(out["next_frame_min_diff"], d1)
@@ -176,9 +231,14 @@ def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0) 
         if abs(pts - k / fps) > tol:
             out["pts_mismatches"].append([i, round(pts, 6)])
         luma = ours[1::2] if deep else ours        # P010: the high byte of each little-endian sample
-        sec, frm = m2.code_of(luma, w, h)
-        if (sec, frm) != (k // round(fps), k % round(fps)):
-            out["timecode_mismatches"].append([i, sec, frm])
+        code = m2.code_of(luma, w, h)
+        if code == (k // round(fps), k % round(fps)):
+            out["timecode_checked"] += 1
+        elif r0 is not None and m2.code_of(r0[1::2] if deep else r0, w, h) == code:
+            # FFmpeg's frame shows the same code: the encoder blurred it (or the clip has none)
+            out["timecode_unreadable"] += 1
+        else:
+            out["timecode_mismatches"].append([i, *code])
         refs[i] = None
         return 0
     t0 = time.perf_counter()
@@ -189,6 +249,7 @@ def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0) 
     out["frames_delivered"] = got
     if got < 0:
         out["error"] = m2.last_error(dll)
+    out["mean_abs_diff"] = round(mean_sum[0] / max(1, out["frames_compared"]), 4)
     out["ok"] = (got == count and out["frames_compared"] == count and out["max_diff"] == 0 and not out["size_mismatches"]
                  and not out["timecode_mismatches"] and not out["pts_mismatches"])
     out["timecode_mismatches"] = out["timecode_mismatches"][:5]
@@ -224,7 +285,7 @@ def frames(results: dict, only: str) -> None:
                            "NV12 or P010) against `ffmpeg -ss S -i FILE -frames:v N -pix_fmt nv12|p010le` byte for "
                            "byte; FFmpeg as a black box", "files": {}, "controls": [], "references": []}
     targets = ([(CORPUS / n, SEGMENTS) for n in videos()] + [(CLIPS / n, CLIP_SEGMENTS) for n in CLIP_ARGS]
-               + [(CLIPS / n, SEGMENTS) for n in REMUX])
+               + [(CLIPS / n, SEGMENTS) for n in REMUX] + [(CLIPS / n, AV1_SEGMENTS) for n in AV1_CLIPS])
     for path, segments in targets:
         if only and not any(o in path.name for o in only.split(",")):
             continue
@@ -233,13 +294,15 @@ def frames(results: dict, only: str) -> None:
             continue
         v = probe_video(path)
         entry: dict = {"video": v, "segments": []}
-        for start, count in segments:
-            s = compare(dll, path, v, start, count)
+        # the segments with FFmpeg seeking, then the second one again with FFmpeg decoding from frame 0
+        for start, count, noseek in [(a, n, False) for a, n in segments] + [(*segments[1], True)]:
+            s = compare(dll, path, v, start, count, noseek=noseek)
             entry["segments"].append(s)
-            print(f"  {path.name} from {start} s: {s['frames_compared']}/{count} compared, {s['frames_differing']} "
-                  f"differ, max diff {s['max_diff']}, next-frame min diff {s['next_frame_min_diff']}, time codes off "
-                  f"{len(s['timecode_mismatches'])}, pts off {len(s['pts_mismatches'])}, {s['seconds']} s "
-                  f"{s.get('error', '')}", flush=True)
+            print(f"  {path.name} from {start} s ({s['ffmpeg']}): {s['frames_compared']}/{count} compared, "
+                  f"{s['frames_differing']} differ, max diff {s['max_diff']}, next-frame min diff "
+                  f"{s['next_frame_min_diff']}, time codes checked {s['timecode_checked']} off "
+                  f"{len(s['timecode_mismatches'])} unreadable {s['timecode_unreadable']}, pts off "
+                  f"{len(s['pts_mismatches'])}, {s['seconds']} s {s.get('error', '')}", flush=True)
             if s["frames_delivered"] < 0:
                 break                                    # not played: the first segment says why
         segs = entry["segments"]
@@ -249,7 +312,9 @@ def frames(results: dict, only: str) -> None:
             entry.update(status="pass" if all(s["ok"] for s in segs) else "FAIL",
                          frames_compared=sum(s["frames_compared"] for s in segs),
                          frames_identical=sum(s["frames_compared"] - s["frames_differing"] for s in segs),
-                         max_diff=max(s["max_diff"] for s in segs))
+                         max_diff=max(s["max_diff"] for s in segs),
+                         timecode_checked=sum(s["timecode_checked"] for s in segs),
+                         timecode_unreadable=sum(s["timecode_unreadable"] for s in segs))
         sec["files"][path.name] = entry
         print(f"{path.name}: {entry['status']} {entry.get('frames_identical', '')}/{entry.get('frames_compared', '')} "
               f"{entry.get('why') or ''}", flush=True)
@@ -273,20 +338,52 @@ def frames(results: dict, only: str) -> None:
         "comparison_against_the_next_frame_fails", (min(nxt) > 0) if nxt else None,
         f"smallest max difference against the following frame {min(nxt) if nxt else None} (want > 0)"))
     tc_bad = sum(len(s["timecode_mismatches"]) + len(s["pts_mismatches"]) for e in played for s in e["segments"])
+    tc_ok = sum(e["timecode_checked"] for e in played)
+    tc_unread = sum(e["timecode_unreadable"] for e in played)
     sec["controls"].append(measure.control(
         "time_codes_match_timestamps", (tc_bad == 0) if played else None,
-        f"{tc_bad} frames whose own time code or timestamp is off"))
+        f"{tc_bad} frames whose own time code or timestamp is off; {tc_ok} time codes read and right, {tc_unread} "
+        "not readable (the same code in FFmpeg's identical frame: blurred by the encoder, or a clip without one; "
+        "their timestamps are still checked)"))
     refs = sec["references"]
     sec["controls"].append(measure.control(
         "corpus_reference_frames_equal", all(r["status"] == "pass" for r in refs) if refs else None,
         f"{sum(r['status'] == 'pass' for r in refs)} of {len(refs)} reference frames identical"))
+    # film grain: against FFmpeg's frames with the grain and without it, on both adapters (a match with the grain
+    # and not without it shows the grain is applied, and applied exactly)
+    sec["grain"] = {}
+    for name in GRAIN_CLIPS:
+        e = sec["files"].get(name, {})
+        if e.get("status") not in ("pass", "FAIL"):
+            continue
+        g = sec["grain"][name] = {}
+        for adapter, flags in (("default", 0), ("intel", INTEL)):
+            for kind, args in (("with_grain", None), ("without_grain", NO_GRAIN)):
+                s = compare(dll, CLIPS / name, e["video"], 0.0, 120, flags, ffargs=args)
+                g[f"{adapter}_{kind}"] = {k: s.get(k) for k in ("frames_delivered", "frames_compared", "frames_differing",
+                                                                "max_diff", "mean_abs_diff", "error")}
+                print(f"  grain {name} {adapter} against FFmpeg {kind}: {s['frames_compared']} compared, "
+                      f"{s['frames_differing']} differ, max diff {s['max_diff']}, mean {s['mean_abs_diff']}", flush=True)
+        d = g["default_with_grain"]
+        sec["controls"].append(measure.control(
+            f"film_grain_applied_exactly_{Path(name).stem}", d["frames_compared"] == 120 and d["frames_differing"] == 0,
+            f"default adapter: {d['frames_compared'] - d['frames_differing']} of {d['frames_compared']} identical with "
+            f"FFmpeg's grain"))
+        n = g["default_without_grain"]
+        sec["controls"].append(measure.control(
+            f"film_grain_comparison_sees_grain_{Path(name).stem}", n["frames_differing"] > 0,
+            f"against FFmpeg without grain {n['frames_differing']} of {n['frames_compared']} differ (max "
+            f"{n['max_diff']}): the grain is there, so the comparison above can fail"))
     # the second adapter (Intel UHD 770 here): the start of each new-codec file played above
     sec["intel"] = {}
-    for path in [CORPUS / n for n in videos()] + [CLIPS / n for n in CLIP_ARGS]:
+    for path in [CORPUS / n for n in videos()] + [CLIPS / n for n in CLIP_ARGS] + [CLIPS / n for n in AV1_CLIPS]:
         e = sec["files"].get(path.name, {})
         if e.get("status") not in ("pass", "FAIL") or path.name.startswith("h264"):
             continue
-        s = compare(dll, path, e["video"], 0.0, 120, INTEL)
+        if path.name in GRAIN_CLIPS:
+            sec["intel"][path.name] = {"status": "differs (film grain)", "grain": sec["grain"].get(path.name, {})}
+            continue
+        s = compare(dll, path, e["video"], 0.0, min(120, e["segments"][0]["frames_asked"]), INTEL)
         if s["frames_delivered"] < 0:
             sec["intel"][path.name] = {"status": "not tested" if "no Intel" in str(s.get("error")) else "refused",
                                        "why": s.get("error")}
@@ -332,7 +429,49 @@ def run_controls(psutil) -> list[dict]:
                                h264.get("picture") and "software" in str(h264.get("decoder")), f"WARP device gave {h264}"))
     hevc = warp_probe("hevc-1080p30.mkv")
     out.append(measure.control("no_hardware_decoder_hevc_fails_reelport", not hevc.get("picture"), f"WARP device gave {hevc}"))
+    av1 = warp_probe("av1-1080p30.mp4")
+    out.append(measure.control("no_hardware_decoder_av1_fails_reelport", not av1.get("picture"), f"WARP device gave {av1}"))
+    out += owner_controls()
     return out
+
+
+def owner_controls() -> list[dict]:
+    """The screen reads' owner check (measure.Owner) can fail and can pass: with reelport's window under the time code
+    the reads count; with another window put over it (a topmost Tk window, another process) they are set aside."""
+    name = "hevc-1080p30.mkv"
+    video = m2.manifest()[name]["video"]
+    p = ReelportPlayer(CORPUS / name)
+    tc = None
+    try:
+        rect = p.video_rect(15.0)
+        if rect is None or measure.wait_picture(rect, time.perf_counter(), 15.0, p.check) is None:
+            return [measure.control("owner_check_sets_aside_a_covering_window", None, "no picture")]
+        time.sleep(1.0)
+        rect = p.video_rect(2.0)
+        tc = measure.Timecode(rect, video["width"], video["height"], pids=p.pids)
+        own = m2.owned_read(tc)
+        cover = f"{tc.grab.w + 40}x{tc.grab.h + 40}+{tc.x0 - 20}+{tc.y0 - 20}"
+        proc, job = measure.helper(measure.TK_WINDOW.replace("{bg}", "black").replace("{bars}", "[]")
+                                   .replace("640x360+100+100", cover))
+        try:
+            measure.tk_rect(proc)
+            covered = [tc.read() for _ in range(20)]
+        finally:
+            job.close()
+        time.sleep(0.5)
+        again = m2.owned_read(tc)
+        return [measure.control("owner_check_passes_the_players_window", own is not None and again is not None,
+                                f"reads with reelport's window on top: {own} before, {again} after the cover"),
+                measure.control("owner_check_sets_aside_a_covering_window", all(r is None for r in covered),
+                                f"{sum(r is None for r in covered)} of {len(covered)} reads set aside under a Tk "
+                                f"window ({tc.owner.last_foreign})")]
+    except players.PlayerError as e:
+        return [measure.control("owner_check_sets_aside_a_covering_window", None, f"player failed: {e}")]
+    finally:
+        if tc:
+            tc.close()
+        p.close()
+        measure.pause_between()
 
 
 def late_of(steady: dict) -> int | None:
@@ -349,7 +488,11 @@ def table(results: dict) -> list[dict]:
     rows = m2.table(results)
     for row in rows:
         e = results["files"][row["file"]].get(row["player"], {})
-        row["late"] = late_of(e.get("steady", {})) if row["player"] == "reelport" else None
+        row["late"] = late_of(e.get("steady", {})) if row["player"].startswith("reelport") else None
+        if row["player"] == "reelport-intel":
+            # VLC 3.0.24 has no adapter option (its D3D11 plugins take the default adapter): no comparison
+            row.pop("vs_vlc", None)
+            row["adapter"] = "Intel UHD 770; VLC cannot be pointed at it without changing Windows settings"
     for s in results.get("skipped", []):
         rows.append({"file": s["file"], "player": s["player"], "not_played": s["why"]})
     return rows
@@ -360,9 +503,11 @@ def run(results: dict, args, psutil) -> None:
     if not ReelportPlayer.exe.is_file():
         raise SystemExit(f"{ReelportPlayer.exe.relative_to(ROOT)} not built (reelport: spike/build.py)")
     files = m2.manifest()
+    names = args.players.split(",")
+    results.setdefault("players", {}).update(
+        {n: {"version": players.vlc_version() if n == "vlc" else players.ADAPTERS[n].version,
+             "doc": players.ADAPTERS[n].__doc__} for n in names})
     results.update({
-        "players": {n: {"version": players.vlc_version() if n == "vlc" else players.ADAPTERS[n].version,
-                        "doc": players.ADAPTERS[n].__doc__} for n in PLAYERS},
         "vlc_args": players.vlc_args(0)[:-2] + ["--rc-host=127.0.0.1:<free port>", "--rc-quiet"],
         "settings": {"runs": args.runs, "seconds": args.seconds, "seek_targets": measure.SEEK_TARGETS,
                      "seek": f"first picture: the screen shows a second in target - {measure.GOP + 1} .. target + 1 "
@@ -399,14 +544,15 @@ def run(results: dict, args, psutil) -> None:
             entry = results["files"].setdefault(name, {})
             results["skipped"] = [s for s in results["skipped"] if s["file"] != name]
             t0 = time.perf_counter()
-            probe = m2.first_once(ReelportPlayer, path)
-            who = list(PLAYERS)
-            if not probe.get("ok"):
-                why = probe.get("error") or probe.get("kind")
-                results["skipped"].append({"player": "reelport", "file": name, "why": why})
-                entry.pop("reelport", None)
-                who.remove("reelport")
-                print(f"{name}: reelport does not play it: {why}", flush=True)
+            who = list(names)
+            for rp in [n for n in names if n.startswith("reelport")]:
+                probe = m2.first_once(players.ADAPTERS[rp], path)
+                if not probe.get("ok"):
+                    why = probe.get("error") or probe.get("kind")
+                    results["skipped"].append({"player": rp, "file": name, "why": why})
+                    entry.pop(rp, None)
+                    who.remove(rp)
+                    print(f"{name}: {rp} does not play it: {why}", flush=True)
             order = who if index % 2 == 0 else who[::-1]
             for n in who:
                 entry.setdefault(n, {})
@@ -469,6 +615,9 @@ def main() -> None:
     ap.add_argument("--seconds", type=int, default=55,
                     help="steady window; the corpus files are 60 s long and the window starts 3 s in, so 55 at most")
     ap.add_argument("--skip", default="")
+    ap.add_argument("--players", default=",".join(PLAYERS),
+                    help="players to measure (players.ADAPTERS names); reelport-intel decodes and draws on the Intel "
+                         "adapter, where VLC 3.0.24 cannot be pointed without changing Windows settings")
     ap.add_argument("--only", default="", help="comma list of parts of file names (hevc, 1080p30, av1-2160p60)")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
@@ -478,7 +627,7 @@ def main() -> None:
     cap_memory(MEMORY_CAP_GB)
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     results = json.loads(args.out.read_text("utf-8")) if args.out.is_file() else {}
-    results.update({"scorecard": "M6 stage 1: Matroska and the other codecs on the graphics card",
+    results.update({"scorecard": "M6 stage 2: Matroska and the other codecs on the graphics card (AV1 added)",
                     "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                     "machine": measure.machine()})
     wall0 = time.perf_counter()

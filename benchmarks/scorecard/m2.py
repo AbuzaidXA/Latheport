@@ -255,6 +255,21 @@ def trace_summary(samples: list[dict]) -> dict:
 
 
 # ---- seek ----------------------------------------------------------------------------------------------------------
+def owned_read(tc, timeout: float = 1.0) -> tuple[int, int] | None:
+    """A time code read of the player's own window (measure.Owner), tried again for up to `timeout` while another
+    window is over the time code; None if it stays covered."""
+    end = time.perf_counter() + timeout
+    while True:
+        r = tc.read()
+        if r is not None or time.perf_counter() >= end:
+            return r
+        time.sleep(0.01)
+
+
+def covered_by(tc) -> str:
+    return f"another window was over the time code ({tc.owner.last_foreign}): not tested"
+
+
 def seek_session(cls, path: Path, video: dict) -> dict:
     p = cls(path)
     out: dict = {"samples": [], "controls": []}
@@ -267,19 +282,27 @@ def seek_session(cls, path: Path, video: dict) -> dict:
             return {"ok": False, "error": "no picture"}
         time.sleep(1.0)
         rect = p.video_rect(2.0)
-        tc = measure.Timecode(rect, video["width"], video["height"])
-        a = tc.read()[0]
+        tc = measure.Timecode(rect, video["width"], video["height"], pids=p.pids)
+        a = owned_read(tc)
         time.sleep(2.0)
-        b = tc.read()[0]
-        out["controls"].append(measure.control("timecode_advances", 1 <= b - a <= 3, f"read {a} then {b} 2 s later"))
+        b = owned_read(tc)
+        if a is None or b is None:
+            out["controls"].append(measure.control("timecode_advances", None, covered_by(tc)))
+        else:
+            out["controls"].append(measure.control("timecode_advances", 1 <= b[0] - a[0] <= 3,
+                                                   f"read {a[0]} then {b[0]} 2 s later"))
         for target in measure.SEEK_TARGETS:
             p.check()
             t0 = time.perf_counter()
             p.seek(target)
             first = exact = None
             landed = exact_frame = None
+            covered = tc.owner.foreign
             while time.perf_counter() - t0 < 10:
-                s, f = tc.read()
+                r = tc.read()
+                if r is None:
+                    continue
+                s, f = r
                 now = time.perf_counter() - t0
                 if first is None and target - gop - 1 <= s <= target + 1:
                     first, landed = now, (s, f)
@@ -287,7 +310,10 @@ def seek_session(cls, path: Path, video: dict) -> dict:
                     exact, exact_frame = now, f
                     break
             sample: dict = {"target": target, "ok": first is not None}
-            if first is None:
+            if tc.owner.foreign > covered:
+                # a read of another window: the time this seek took is not known
+                sample.update(ok=None, not_tested=covered_by(tc), covered_reads=tc.owner.foreign - covered)
+            elif first is None:
                 sample["error"] = f"never showed {target} s in 10 s"
             else:
                 sample.update(ms=round(first * 1000, 1), landed_second=landed[0], landed_frame=landed[1],
@@ -302,26 +328,35 @@ def seek_session(cls, path: Path, video: dict) -> dict:
         p.seek(target)
         t0 = time.perf_counter()
         wrong = reached = None
+        covered = tc.owner.foreign
         while time.perf_counter() - t0 < 3:
-            s, _ = tc.read()
+            r = tc.read()
+            if r is None:
+                continue
+            s = r[0]
             if s == target + measure.WRONG_OFFSET:
                 wrong = s
             if target <= s <= target + 3:
                 reached = s
-        out["controls"].append(measure.control("seek_reader_rejects_wrong_target", wrong is None and reached is not None,
-                                               f"seek {target}: saw {reached}, wrong {target + measure.WRONG_OFFSET} "
-                                               f"seen={wrong}"))
+        if reached is None and tc.owner.foreign > covered:
+            out["controls"].append(measure.control("seek_reader_rejects_wrong_target", None, covered_by(tc)))
+        else:
+            out["controls"].append(measure.control("seek_reader_rejects_wrong_target", wrong is None and reached is not None,
+                                                   f"seek {target}: saw {reached}, wrong {target + measure.WRONG_OFFSET} "
+                                                   f"seen={wrong}"))
         p.check()
         out["ok"] = True
     except PlayerError as e:
         out.update(ok=False, error=str(e))
     finally:
         if tc:
+            out["covered_reads"] = tc.owner.foreign
             tc.close()
         p.close()
         measure.pause_between()
     ok = [s for s in out["samples"] if s.get("ok")]
-    out.update(measure.summary([s["ms"] for s in ok]), failed=sum(not s.get("ok") for s in out["samples"]),
+    out.update(measure.summary([s["ms"] for s in ok]), failed=sum(s.get("ok") is False for s in out["samples"]),
+               not_tested=sum(s.get("ok") is None for s in out["samples"]),
                exact=sum(bool(s.get("exact")) for s in out["samples"]))
     ex = [s["exact_ms"] for s in ok if s.get("exact_ms") is not None]
     out["exact_second"] = measure.summary(ex)
@@ -343,42 +378,53 @@ def clock_check(path: Path, video: dict, seconds: int) -> dict:
             return {"ok": False, "error": "no picture"}
         time.sleep(1.0)
         rect = p.video_rect(2.0)
-        tc = measure.Timecode(rect, video["width"], video["height"])
+        tc = measure.Timecode(rect, video["width"], video["height"], pids=p.pids)
         diffs, shown = [], []
         end = time.perf_counter() + seconds
         while time.perf_counter() < end:
             a = p.position()
-            s, f = tc.read()
+            r = tc.read()
             b = p.position()
             if a is None or b is None:
                 raise PlayerError("no position from reelport")
-            t = s + f / fps
-            shown.append(t)
-            diffs.append(t - (a + b) / 2)
+            if r is not None:
+                # only reads of reelport's own window count (another window over the time code: not tested)
+                t = r[0] + r[1] / fps
+                shown.append(t)
+                diffs.append(t - (a + b) / 2)
             time.sleep(0.1)
-        backwards = sum(1 for x, y in itertools.pairwise(shown) if y < x)
-        limit = 2 / fps + 0.02
-        worst = max(abs(d) for d in diffs)
-        out.update(samples=len(diffs), window_s=seconds, median_diff_ms=round(statistics.median(diffs) * 1000, 1),
-                   max_abs_diff_ms=round(worst * 1000, 1), limit_ms=round(limit * 1000, 1), backwards=backwards,
-                   first_shown_s=round(shown[0], 3), last_shown_s=round(shown[-1], 3))
-        out["controls"].append(measure.control(
-            "timecode_on_screen_matches_clock", worst <= limit and backwards == 0,
-            f"{len(diffs)} reads over {seconds} s: screen minus clock median {out['median_diff_ms']} ms, worst "
-            f"{out['max_abs_diff_ms']} ms (limit {out['limit_ms']}: 2 frames + 20 ms), {backwards} backwards"))
-        off = min(abs(d - 1.0) for d in diffs)
-        out["controls"].append(measure.control(
-            "clock_check_rejects_a_1_s_offset", off > 0.5, f"against clock + 1 s the closest read is {off * 1000:.0f} ms "
-            "off (want > 500: the check can fail)"))
+        out["covered_reads"] = tc.owner.foreign
+        if not diffs:
+            out["controls"].append(measure.control("timecode_on_screen_matches_clock", None, covered_by(tc)))
+            out["controls"].append(measure.control("clock_check_rejects_a_1_s_offset", None, covered_by(tc)))
+        else:
+            backwards = sum(1 for x, y in itertools.pairwise(shown) if y < x)
+            limit = 2 / fps + 0.02
+            worst = max(abs(d) for d in diffs)
+            out.update(samples=len(diffs), window_s=seconds, median_diff_ms=round(statistics.median(diffs) * 1000, 1),
+                       max_abs_diff_ms=round(worst * 1000, 1), limit_ms=round(limit * 1000, 1), backwards=backwards,
+                       first_shown_s=round(shown[0], 3), last_shown_s=round(shown[-1], 3))
+            out["controls"].append(measure.control(
+                "timecode_on_screen_matches_clock", worst <= limit and backwards == 0,
+                f"{len(diffs)} reads over {seconds} s ({tc.owner.foreign} reads of another window set aside): screen "
+                f"minus clock median {out['median_diff_ms']} ms, worst {out['max_abs_diff_ms']} ms (limit "
+                f"{out['limit_ms']}: 2 frames + 20 ms), {backwards} backwards"))
+            off = min(abs(d - 1.0) for d in diffs)
+            out["controls"].append(measure.control(
+                "clock_check_rejects_a_1_s_offset", off > 0.5, f"against clock + 1 s the closest read is "
+                f"{off * 1000:.0f} ms off (want > 500: the check can fail)"))
         p.seek(23.0)
         time.sleep(0.6)
-        s, f = tc.read()
+        r = owned_read(tc)
         raw = p.raw_stats() or {}
-        out["seek_23"] = {"screen": [s, f], "landed": raw.get("seek_landed"), "first_ms": raw.get("seek_first_ms"),
-                          "exact_ms": raw.get("seek_exact_ms")}
-        out["controls"].append(measure.control(
-            "seek_lands_on_requested_second", s == 23 and raw.get("seek_landed") == 23.0,
-            f"seek 23 s: screen shows {s} s frame {f} 0.6 s later, landed {raw.get('seek_landed')}"))
+        out["seek_23"] = {"screen": list(r) if r else None, "landed": raw.get("seek_landed"),
+                          "first_ms": raw.get("seek_first_ms"), "exact_ms": raw.get("seek_exact_ms")}
+        if r is None:
+            out["controls"].append(measure.control("seek_lands_on_requested_second", None, covered_by(tc)))
+        else:
+            out["controls"].append(measure.control(
+                "seek_lands_on_requested_second", r[0] == 23 and raw.get("seek_landed") == 23.0,
+                f"seek 23 s: screen shows {r[0]} s frame {r[1]} 0.6 s later, landed {raw.get('seek_landed')}"))
         p.check()
         out["ok"] = True
     except PlayerError as e:

@@ -167,6 +167,47 @@ gdi32.BitBlt.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                          ctypes.c_int, ctypes.c_int, wintypes.DWORD]
 gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
 gdi32.DeleteDC.argtypes = [wintypes.HDC]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+
+
+def window_at(x: int, y: int) -> tuple[int, str]:
+    """The process that owns the top-level window under a screen point, and that window's class name."""
+    hwnd = user32.WindowFromPoint(wintypes.POINT(x, y))
+    if not hwnd:
+        return 0, ""
+    root = user32.GetAncestor(hwnd, 2) or hwnd          # GA_ROOT
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+    name = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(root, name, 64)
+    return pid.value, name.value
+
+
+class Owner:
+    """Whether the windows under some screen points belong to the measured player (its process tree): checked
+    before each screen read, so a read of another window (the backdrop, a dialog, a notification) is set aside as
+    not tested instead of being counted against the player."""
+    def __init__(self, pids, points: list[tuple[int, int]]):
+        self.pids_of, self.points = pids, points
+        self.pids = set(pids())
+        self.foreign = 0
+        self.last_foreign: str | None = None
+
+    def ok(self) -> bool:
+        for x, y in self.points:
+            pid, cls = window_at(x, y)
+            if pid not in self.pids:
+                self.pids = set(self.pids_of())          # a process of the player started since
+                if pid not in self.pids:
+                    self.foreign += 1
+                    self.last_foreign = f"process {pid} window class {cls!r} at ({x}, {y})"
+                    return False
+        return True
 
 
 class BMI(ctypes.Structure):
@@ -210,8 +251,10 @@ class Grab:
 
 
 class Timecode:
-    """Reads (second, frame in second) off the screen from the corpus time code boxes."""
-    def __init__(self, rect: tuple[int, int, int, int], video_w: int, video_h: int):
+    """Reads (second, frame in second) off the screen from the corpus time code boxes. With `pids` (the player's
+    process ids, a callable), read() first checks that the player's window is the one under the boxes and gives
+    None when it is not (see Owner)."""
+    def __init__(self, rect: tuple[int, int, int, int], video_w: int, video_h: int, pids=None):
         x, y, w, h = rect
         scale = min(w / video_w, h / video_h)
         ox, oy = x + (w - video_w * scale) / 2, y + (h - video_h * scale) / 2
@@ -225,6 +268,8 @@ class Timecode:
         pts = self.sec + self.frm
         self.x0, self.y0 = min(p[0] for p in pts) - 2, min(p[1] for p in pts) - 2
         self.grab = Grab(self.x0, self.y0, max(p[0] for p in pts) - self.x0 + 3, max(p[1] for p in pts) - self.y0 + 3)
+        x1, y1 = self.x0 + self.grab.w - 1, self.y0 + self.grab.h - 1
+        self.owner = Owner(pids, [(self.x0, self.y0), (x1, self.y0), (self.x0, y1), (x1, y1)]) if pids else None
 
     def _bits(self, raw: bytes, points) -> int:
         value = 0
@@ -234,7 +279,9 @@ class Timecode:
                 value |= 1 << k
         return value
 
-    def read(self) -> tuple[int, int]:
+    def read(self) -> tuple[int, int] | None:
+        if self.owner and not self.owner.ok():
+            return None
         raw = self.grab.raw()
         return self._bits(raw, self.sec), self._bits(raw, self.frm)
 
