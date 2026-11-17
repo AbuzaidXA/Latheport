@@ -183,8 +183,6 @@ def write_licenses(dest: Path, parts: list[Component]) -> list[str]:
              "files are in this folder. x265 (inside pillow-heif, used to save HEIC pictures) is licensed under the",
              "GNU GPL version 2 or later, so this download as a whole is distributed under the GPL's terms. Each",
              "component's source is at the address listed with it.",
-             "gmsh (for STEP, IGES and BREP parts) isn't included: Latheport downloads it from PyPI the first time",
-             "it's needed, under its own license (GPL-2.0-or-later).",
              "The smart tools aren't included either: ONNX Runtime (MIT, github.com/microsoft/onnxruntime) and each",
              "tool's model are downloaded the first time one is needed, each under its own license:",
              *[f"  {t.name}: {t.licence}, {t.source}" for t in smart.TOOLS.values()],

@@ -1,7 +1,7 @@
 """ConvertAll is now Latheport: the first time Latheport starts, what the old name kept comes along.
 
-- Files (any launch, the window or the terminal): presets.json is copied, and the downloads (engines such as gmsh,
-  the smart tools' runtime and models: hundreds of MB) are moved by renaming their folders, not copied.
+- Files (any launch, the window or the terminal): presets.json is copied, and the downloads (engines, the smart tools'
+  runtime and models: hundreds of MB) are moved by renaming their folders, not copied.
 - Settings (the window, before it reads them): watch folders, the last formats, update choices... copied from
   ConvertAll's store into Latheport's, once, where Latheport has none of its own. ConvertAll's is left as it was.
 - Windows (the installed app only, never a run from source): ConvertAll's right-click entries are taken out and
@@ -59,7 +59,7 @@ def carry_files() -> list[str]:
                 new.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(old, new)  # same drive: a rename, instant whatever the size
                 done.append(name)
-            except OSError:  # in use (ConvertAll open with gmsh loaded): next launch tries again
+            except OSError:  # in use (ConvertAll open with an engine loaded): next launch tries again
                 pass
     return done
 

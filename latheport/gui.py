@@ -3122,7 +3122,7 @@ class Window(Frameless, QWidget):
         archives = "packport (with packport-native)" if packport.accelerated() else "packport"
         box = Message(self, "About Latheport", f"<b>Latheport {__version__}</b> by Pure Tech<br>"
                     "Convert, compress, edit or extract any file. (Until 1.5 it was called ConvertAll.)<br><br>"
-                    "Uses Pillow, PDFium, py7zr, fontTools, trimesh, gmsh, ezdxf, pydicom, meshport, "
+                    "Uses Pillow, PDFium, py7zr, fontTools, ezdxf, pydicom, meshport, "
                     f"{archives}, bookport, pixport, puretech-player, vtracer, pysubs2, pycdlib and, when needed, FFmpeg, "
                     "LibreOffice and ONNX Runtime (for the smart tools).<br><br>"
                     f'Questions, ideas or just chatting: <a href="{DISCORD}">Latheport on Discord</a>',
