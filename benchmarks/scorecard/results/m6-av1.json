@@ -1,6 +1,6 @@
 {
  "scorecard": "M6 stage 2: Matroska and the other codecs on the graphics card (AV1 added)",
- "date": "2026-11-17T10:49:33-05:00",
+ "date": "2026-11-17T13:08:32-05:00",
  "machine": {
   "cpu": "12th Gen Intel(R) Core(TM) i5-12600K",
   "logical_cpus": 16,
@@ -15,7 +15,7 @@
    1920,
    1080
   ],
-  "core_ghz_by_cycles": 3.618,
+  "core_ghz_by_cycles": 3.637,
   "python": "3.13.2"
  },
  "frames": {
@@ -3553,8 +3553,8 @@
   }
  },
  "controls_summary": {
-  "pass": 12,
-  "FAIL": 0,
+  "pass": 56,
+  "FAIL": 1,
   "not tested": 0
  },
  "wall_s_frames": 616.3,
@@ -3630,7 +3630,7 @@
   {
    "name": "cycles_busy_loop_near_100",
    "status": "pass",
-   "detail": "99.2% of a core, want 90..110"
+   "detail": "99.73% of a core, want 90..110"
   },
   {
    "name": "detector_black_window",
@@ -3645,17 +3645,17 @@
   {
    "name": "detector_colour_bars_window",
    "status": "pass",
-   "detail": "0.004798800015123561 on a colour_bars window, want a detection"
+   "detail": "0.005546500004129484 on a colour_bars window, want a detection"
   },
   {
    "name": "black_frame_times_out_reelport",
-   "status": "FAIL",
-   "detail": "picture 0.015712799999164417, frames shown 1, want no picture and > 30 shown"
+   "status": "pass",
+   "detail": "picture None, frames shown 83, want no picture and > 30 shown"
   },
   {
    "name": "missing_file_fails_reelport",
    "status": "pass",
-   "detail": "gave {'ok': False, 'kind': 'player_error', 'error': \"reelport: open failed: can't open does-not-exist.mp4: The system cannot find the file spec on does-not-exist.mp4\", 'after_ms': 323}, want a player error"
+   "detail": "gave {'ok': False, 'kind': 'player_error', 'error': \"reelport: open failed: can't open does-not-exist.mp4: The system cannot find the file spec on does-not-exist.mp4\", 'after_ms': 563}, want a player error"
   },
   {
    "name": "no_hardware_decoder_h264_falls_back_to_software_reelport",
@@ -3664,23 +3664,23 @@
   },
   {
    "name": "no_hardware_decoder_hevc_fails_reelport",
-   "status": "FAIL",
-   "detail": "WARP device gave {'picture': True, 'decoder': ''}"
+   "status": "pass",
+   "detail": "WARP device gave {'picture': False, 'error': 'reelport: render failed: no Direct3D 11 video device (0x80004002) (reelport has no softwar on hevc-1080p30.mkv'}"
   },
   {
    "name": "no_hardware_decoder_av1_fails_reelport",
-   "status": "FAIL",
-   "detail": "WARP device gave {'picture': True, 'decoder': ''}"
+   "status": "pass",
+   "detail": "WARP device gave {'picture': False, 'error': 'reelport: render failed: no Direct3D 11 video device (0x80004002) (reelport has no softwar on av1-1080p30.mp4'}"
   },
   {
    "name": "owner_check_passes_the_players_window",
-   "status": "FAIL",
-   "detail": "reads with reelport's window on top: None before, None after the cover"
+   "status": "pass",
+   "detail": "reads with reelport's window on top: (0, 29) before, (2, 6) after the cover"
   },
   {
    "name": "owner_check_sets_aside_a_covering_window",
    "status": "pass",
-   "detail": "20 of 20 reads set aside under a Tk window (process 15088 window class 'Chrome_WidgetWin_1' at (378, 683))"
+   "detail": "20 of 20 reads set aside under a Tk window (process 35232 window class 'TkTopLevel' at (378, 683))"
   }
  ],
  "files": {
@@ -3690,49 +3690,214 @@
      "samples": [
       {
        "ok": true,
-       "ms": 607.6
+       "ms": 549.9
       },
       {
        "ok": true,
-       "ms": 665.6
+       "ms": 543.2
       },
       {
        "ok": true,
-       "ms": 622.3
+       "ms": 535.2
       },
       {
        "ok": true,
-       "ms": 677.6
+       "ms": 551.9
       },
       {
        "ok": true,
-       "ms": 606.5
+       "ms": 560.6
       },
       {
        "ok": true,
-       "ms": 648.7
+       "ms": 588.5
       },
       {
        "ok": true,
-       "ms": 589.6
+       "ms": 551.5
       },
       {
        "ok": true,
-       "ms": 599.5
+       "ms": 535.9
       },
       {
        "ok": true,
-       "ms": 631.6
+       "ms": 564.5
       }
      ],
      "warmup": {
       "ok": true,
-      "ms": 753.7
+      "ms": 606.3
      },
-     "median_ms": 622.3,
-     "p90_ms": 665.6,
+     "median_ms": 551.5,
+     "p90_ms": 564.5,
      "n": 9,
      "failed": 0
+    },
+    "seek": {
+     "samples": [
+      {
+       "target": 35,
+       "ok": true,
+       "ms": 152.1,
+       "landed_second": 35,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 152.1,
+       "exact_frame": 0
+      },
+      {
+       "target": 8,
+       "ok": true,
+       "ms": 64.3,
+       "landed_second": 8,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 64.3,
+       "exact_frame": 0
+      },
+      {
+       "target": 52,
+       "ok": true,
+       "ms": 70.2,
+       "landed_second": 52,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 70.2,
+       "exact_frame": 0
+      },
+      {
+       "target": 20,
+       "ok": true,
+       "ms": 58.0,
+       "landed_second": 20,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 58.0,
+       "exact_frame": 0
+      },
+      {
+       "target": 44,
+       "ok": true,
+       "ms": 65.1,
+       "landed_second": 44,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 65.1,
+       "exact_frame": 0
+      },
+      {
+       "target": 14,
+       "ok": true,
+       "ms": 62.9,
+       "landed_second": 14,
+       "landed_frame": 1,
+       "exact": true,
+       "exact_ms": 62.9,
+       "exact_frame": 1
+      },
+      {
+       "target": 27,
+       "ok": true,
+       "ms": 63.4,
+       "landed_second": 27,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 63.4,
+       "exact_frame": 0
+      },
+      {
+       "target": 5,
+       "ok": true,
+       "ms": 64.1,
+       "landed_second": 5,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 64.1,
+       "exact_frame": 0
+      }
+     ],
+     "controls": [
+      {
+       "name": "timecode_advances",
+       "status": "pass",
+       "detail": "read 1 then 3 2 s later"
+      },
+      {
+       "name": "seek_reader_rejects_wrong_target",
+       "status": "pass",
+       "detail": "seek 30: saw 33, wrong 50 seen=None"
+      }
+     ],
+     "ok": true,
+     "covered_reads": 0,
+     "median_ms": 64.2,
+     "p90_ms": 70.2,
+     "n": 8,
+     "failed": 0,
+     "not_tested": 0,
+     "exact": 8,
+     "exact_second": {
+      "median_ms": 64.2,
+      "p90_ms": 70.2,
+      "n": 8
+     },
+     "exact_reached": 8
+    },
+    "steady": {
+     "seconds": 55.02,
+     "cpu_pct_of_one_core": 4.21,
+     "cpu_pct_ticks_reference": 1.62,
+     "processes_seen": 1,
+     "processes_at_end": 1,
+     "private_mb": 59.4,
+     "rss_mb": 141.5,
+     "ok": true,
+     "frames": {
+      "displayed": 1658,
+      "dropped_or_late": 0,
+      "start": {
+       "displayed": 78,
+       "lost": 0,
+       "decoded": 186,
+       "audio_lost": 0,
+       "raw": {
+        "input bytes read": 2047,
+        "input bitrate": 4999,
+        "demux bytes read": 1985,
+        "demux bitrate": 3889,
+        "demux corrupted": 0,
+        "discontinuities": 2,
+        "video decoded": 186,
+        "frames displayed": 78,
+        "frames lost": 0,
+        "audio decoded": 375,
+        "buffers played": 187,
+        "buffers lost": 0
+       }
+      },
+      "end": {
+       "displayed": 1736,
+       "lost": 0,
+       "decoded": 3506,
+       "audio_lost": 0,
+       "raw": {
+        "input bytes read": 29009,
+        "input bitrate": 2803,
+        "demux bytes read": 28938,
+        "demux bitrate": 2658,
+        "demux corrupted": 0,
+        "discontinuities": 2,
+        "video decoded": 3506,
+        "frames displayed": 1736,
+        "frames lost": 0,
+        "audio decoded": 5553,
+        "buffers played": 2776,
+        "buffers lost": 0
+       }
+      },
+      "control_count_matches_clock": "pass"
+     }
     }
    },
    "reelport": {
@@ -3740,248 +3905,2102 @@
      "samples": [
       {
        "ok": true,
-       "ms": 347.0,
+       "ms": 335.8,
        "trace": {
-        "dll entered": 115.416,
-        "file opened": 115.782,
-        "movie read": 116.522,
-        "first sample demuxed": 116.546,
-        "device start": 116.68,
-        "d3d11.dll loaded": 118.213,
-        "window created": 121.87,
-        "sound device ready": 132.973,
-        "window shown": 147.938,
-        "Qt attached": 172.042,
-        "controls shown": 202.085,
-        "device ready": 306.083,
-        "decoder ready": 313.331,
-        "first frame decoded": 324.542,
-        "swap chain ready": 327.874,
-        "first present returned": 328.677
+        "dll entered": 108.674,
+        "file opened": 108.904,
+        "movie read": 109.555,
+        "first sample demuxed": 109.565,
+        "device start": 109.688,
+        "d3d11.dll loaded": 111.971,
+        "window created": 114.237,
+        "sound device ready": 128.28,
+        "window shown": 135.797,
+        "Qt attached": 160.45,
+        "controls shown": 182.462,
+        "device ready": 294.72,
+        "decoder ready": 303.672,
+        "first frame decoded": 316.57,
+        "swap chain ready": 320.264,
+        "first present returned": 321.026
        }
       },
       {
        "ok": true,
-       "ms": 413.2,
+       "ms": 341.4,
        "trace": {
-        "dll entered": 114.99,
-        "file opened": 115.354,
-        "movie read": 116.27,
-        "first sample demuxed": 116.301,
-        "device start": 117.325,
-        "d3d11.dll loaded": 118.702,
-        "window created": 121.051,
-        "sound device ready": 133.774,
-        "window shown": 151.744,
-        "Qt attached": 183.24,
-        "controls shown": 221.149,
-        "device ready": 355.502,
-        "decoder ready": 367.71,
-        "first frame decoded": 384.424,
-        "swap chain ready": 390.83,
-        "first present returned": 391.928
+        "dll entered": 106.947,
+        "file opened": 107.208,
+        "movie read": 107.946,
+        "first sample demuxed": 107.963,
+        "device start": 108.058,
+        "d3d11.dll loaded": 110.416,
+        "window created": 116.018,
+        "sound device ready": 127.134,
+        "window shown": 142.651,
+        "Qt attached": 160.973,
+        "controls shown": 184.816,
+        "device ready": 300.386,
+        "decoder ready": 308.107,
+        "first frame decoded": 323.13,
+        "swap chain ready": 326.899,
+        "first present returned": 327.603
        }
       },
       {
        "ok": true,
-       "ms": 352.1,
+       "ms": 329.0,
        "trace": {
-        "dll entered": 115.101,
-        "file opened": 115.71,
-        "device start": 116.091,
-        "movie read": 116.611,
-        "first sample demuxed": 116.648,
-        "d3d11.dll loaded": 118.091,
-        "window created": 122.438,
-        "sound device ready": 135.418,
-        "window shown": 141.214,
-        "Qt attached": 172.397,
-        "controls shown": 202.157,
-        "device ready": 306.48,
-        "decoder ready": 319.787,
-        "first frame decoded": 332.029,
-        "swap chain ready": 335.602,
-        "first present returned": 336.646
+        "dll entered": 105.013,
+        "file opened": 105.258,
+        "movie read": 105.931,
+        "first sample demuxed": 105.96,
+        "device start": 106.077,
+        "d3d11.dll loaded": 107.41,
+        "window created": 110.088,
+        "sound device ready": 127.904,
+        "window shown": 130.013,
+        "Qt attached": 157.843,
+        "controls shown": 181.574,
+        "device ready": 291.464,
+        "decoder ready": 299.099,
+        "first frame decoded": 311.235,
+        "swap chain ready": 314.808,
+        "first present returned": 315.714
        }
       },
       {
        "ok": true,
-       "ms": 348.3,
+       "ms": 330.3,
        "trace": {
-        "dll entered": 115.125,
-        "file opened": 115.432,
-        "movie read": 116.218,
-        "first sample demuxed": 116.232,
-        "device start": 116.512,
-        "d3d11.dll loaded": 118.75,
-        "window created": 121.014,
-        "sound device ready": 135.248,
-        "window shown": 148.213,
-        "Qt attached": 172.085,
-        "controls shown": 202.216,
-        "device ready": 303.728,
-        "decoder ready": 311.752,
-        "first frame decoded": 325.954,
-        "swap chain ready": 330.075,
-        "first present returned": 330.979
+        "dll entered": 103.403,
+        "file opened": 103.688,
+        "movie read": 104.419,
+        "first sample demuxed": 104.45,
+        "device start": 104.643,
+        "d3d11.dll loaded": 106.968,
+        "window created": 112.31,
+        "sound device ready": 122.782,
+        "window shown": 133.034,
+        "Qt attached": 158.976,
+        "controls shown": 182.541,
+        "device ready": 291.797,
+        "decoder ready": 298.616,
+        "first frame decoded": 310.613,
+        "swap chain ready": 314.088,
+        "first present returned": 314.752
        }
       },
       {
        "ok": true,
-       "ms": 353.8,
+       "ms": 333.3,
+       "trace": {}
+      },
+      {
+       "ok": true,
+       "ms": 331.0,
        "trace": {
-        "dll entered": 116.555,
-        "file opened": 116.872,
-        "movie read": 117.595,
-        "first sample demuxed": 117.627,
-        "device start": 117.907,
-        "d3d11.dll loaded": 120.254,
-        "window created": 122.352,
-        "sound device ready": 138.669,
-        "window shown": 145.707,
-        "Qt attached": 174.59,
-        "controls shown": 201.267,
-        "device ready": 314.059,
-        "decoder ready": 321.755,
-        "first frame decoded": 335.322,
-        "swap chain ready": 339.208,
-        "first present returned": 339.949
+        "dll entered": 107.613,
+        "file opened": 107.878,
+        "movie read": 108.576,
+        "first sample demuxed": 108.605,
+        "device start": 108.656,
+        "d3d11.dll loaded": 110.61,
+        "window created": 112.773,
+        "sound device ready": 127.667,
+        "window shown": 134.538,
+        "Qt attached": 160.88,
+        "controls shown": 184.152,
+        "device ready": 294.6,
+        "decoder ready": 301.523,
+        "first frame decoded": 313.699,
+        "swap chain ready": 317.322,
+        "first present returned": 318.082
        }
       },
       {
        "ok": true,
-       "ms": 348.1,
+       "ms": 336.8,
        "trace": {
-        "dll entered": 112.629,
-        "file opened": 112.885,
-        "movie read": 113.757,
-        "first sample demuxed": 113.797,
-        "device start": 113.872,
-        "d3d11.dll loaded": 116.229,
-        "window created": 119.04,
-        "sound device ready": 132.074,
-        "window shown": 140.09,
-        "Qt attached": 168.394,
-        "controls shown": 195.52,
-        "device ready": 304.026,
-        "decoder ready": 311.898,
-        "first frame decoded": 323.546,
-        "swap chain ready": 327.085,
-        "first present returned": 327.773
+        "dll entered": 105.762,
+        "file opened": 106.01,
+        "movie read": 106.739,
+        "first sample demuxed": 106.77,
+        "device start": 106.84,
+        "d3d11.dll loaded": 108.933,
+        "window created": 111.091,
+        "sound device ready": 129.848,
+        "window shown": 133.139,
+        "Qt attached": 162.269,
+        "controls shown": 190.411,
+        "device ready": 295.99,
+        "decoder ready": 303.835,
+        "first frame decoded": 316.298,
+        "swap chain ready": 319.834,
+        "first present returned": 320.582
        }
       },
       {
        "ok": true,
-       "ms": 356.4,
+       "ms": 325.4,
        "trace": {
-        "dll entered": 109.134,
-        "file opened": 109.699,
-        "movie read": 110.398,
-        "first sample demuxed": 110.422,
-        "device start": 110.755,
-        "d3d11.dll loaded": 113.027,
-        "window created": 115.322,
-        "sound device ready": 133.27,
-        "window shown": 136.493,
-        "Qt attached": 171.739,
-        "controls shown": 206.03,
-        "device ready": 313.186,
-        "decoder ready": 322.165,
-        "first frame decoded": 335.858,
-        "swap chain ready": 339.821,
-        "first present returned": 341.077
+        "dll entered": 102.123,
+        "file opened": 102.371,
+        "movie read": 103.109,
+        "first sample demuxed": 103.141,
+        "device start": 103.155,
+        "d3d11.dll loaded": 105.174,
+        "window created": 106.854,
+        "sound device ready": 122.654,
+        "window shown": 126.774,
+        "Qt attached": 157.392,
+        "controls shown": 180.536,
+        "device ready": 287.339,
+        "decoder ready": 295.187,
+        "first frame decoded": 307.712,
+        "swap chain ready": 311.293,
+        "first present returned": 312.002
        }
       },
       {
        "ok": true,
-       "ms": 358.0,
+       "ms": 354.5,
        "trace": {
-        "dll entered": 121.629,
-        "file opened": 121.966,
-        "movie read": 122.73,
-        "first sample demuxed": 122.749,
-        "device start": 122.846,
-        "d3d11.dll loaded": 124.682,
-        "window created": 128.248,
-        "sound device ready": 141.49,
-        "window shown": 158.578,
-        "Qt attached": 186.89,
-        "controls shown": 210.571,
-        "device ready": 315.939,
-        "decoder ready": 323.709,
-        "first frame decoded": 335.416,
-        "swap chain ready": 338.89,
-        "first present returned": 339.77
-       }
-      },
-      {
-       "ok": true,
-       "ms": 156.6,
-       "trace": {
-        "dll entered": 129.374,
-        "file opened": 129.728,
-        "movie read": 130.421,
-        "first sample demuxed": 130.438,
-        "device start": 130.469,
-        "d3d11.dll loaded": 132.802,
-        "window created": 135.858,
-        "sound device ready": 150.947,
-        "window shown": 165.726,
-        "Qt attached": 193.598,
-        "controls shown": 226.018,
-        "device ready": 368.754,
-        "decoder ready": 380.181,
-        "first frame decoded": 394.33,
-        "swap chain ready": 398.95,
-        "first present returned": 400.078
+        "dll entered": 111.685,
+        "file opened": 111.97,
+        "movie read": 112.733,
+        "first sample demuxed": 112.774,
+        "device start": 112.787,
+        "d3d11.dll loaded": 114.925,
+        "window created": 117.763,
+        "sound device ready": 133.069,
+        "window shown": 138.301,
+        "Qt attached": 168.426,
+        "controls shown": 197.262,
+        "device ready": 310.786,
+        "decoder ready": 320.462,
+        "first frame decoded": 333.33,
+        "swap chain ready": 336.97,
+        "first present returned": 337.898
        }
       }
      ],
      "warmup": {
       "ok": true,
-      "ms": 372.0,
+      "ms": 342.3,
       "trace": {
-       "dll entered": 121.973,
-       "file opened": 122.307,
-       "device start": 122.819,
-       "movie read": 122.97,
-       "first sample demuxed": 122.982,
-       "d3d11.dll loaded": 125.069,
-       "window created": 128.648,
-       "sound device ready": 142.835,
-       "window shown": 157.773,
-       "Qt attached": 181.016,
-       "controls shown": 215.2,
-       "device ready": 329.243,
-       "decoder ready": 337.187,
-       "first frame decoded": 350.173,
-       "swap chain ready": 354.464,
-       "first present returned": 355.298
+       "dll entered": 106.59,
+       "file opened": 106.907,
+       "movie read": 107.576,
+       "first sample demuxed": 107.587,
+       "device start": 107.64,
+       "d3d11.dll loaded": 109.786,
+       "window created": 111.835,
+       "sound device ready": 126.795,
+       "window shown": 133.915,
+       "Qt attached": 160.949,
+       "controls shown": 186.584,
+       "device ready": 293.274,
+       "decoder ready": 301.672,
+       "first frame decoded": 314.053,
+       "swap chain ready": 318.062,
+       "first present returned": 318.982
       }
      },
-     "median_ms": 352.1,
-     "p90_ms": 358.0,
+     "median_ms": 333.3,
+     "p90_ms": 341.4,
      "n": 9,
      "failed": 0,
      "trace_median_ms": {
-      "dll entered": 115.1,
-      "file opened": 115.7,
-      "movie read": 116.5,
-      "first sample demuxed": 116.5,
-      "window created": 121.9,
-      "window shown": 147.9,
-      "sound device ready": 135.2,
-      "device ready": 313.2,
-      "decoder ready": 321.8,
-      "first frame decoded": 335.3,
-      "swap chain ready": 338.9,
-      "first present returned": 339.8,
-      "Qt attached": 172.4,
-      "controls shown": 202.2
+      "dll entered": 106.4,
+      "file opened": 106.6,
+      "movie read": 107.3,
+      "first sample demuxed": 107.4,
+      "window created": 112.5,
+      "window shown": 133.8,
+      "sound device ready": 127.8,
+      "device ready": 294.7,
+      "decoder ready": 302.6,
+      "first frame decoded": 315.0,
+      "swap chain ready": 318.6,
+      "first present returned": 319.3,
+      "Qt attached": 160.7,
+      "controls shown": 183.3
+     }
+    },
+    "seek": {
+     "samples": [
+      {
+       "target": 35,
+       "ok": true,
+       "ms": 24.1,
+       "landed_second": 34,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 34.9,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.42,
+        "seek_exact_ms": 5.86,
+        "seek_landed": 35.0
+       }
+      },
+      {
+       "target": 8,
+       "ok": true,
+       "ms": 7.4,
+       "landed_second": 8,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 7.4,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.42,
+        "seek_exact_ms": 0.42,
+        "seek_landed": 8.0
+       }
+      },
+      {
+       "target": 52,
+       "ok": true,
+       "ms": 9.3,
+       "landed_second": 52,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 9.3,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.39,
+        "seek_exact_ms": 0.39,
+        "seek_landed": 52.0
+       }
+      },
+      {
+       "target": 20,
+       "ok": true,
+       "ms": 10.7,
+       "landed_second": 20,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 10.7,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.55,
+        "seek_exact_ms": 0.55,
+        "seek_landed": 20.0
+       }
+      },
+      {
+       "target": 44,
+       "ok": true,
+       "ms": 10.6,
+       "landed_second": 44,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 10.6,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.31,
+        "seek_exact_ms": 0.31,
+        "seek_landed": 44.0
+       }
+      },
+      {
+       "target": 14,
+       "ok": true,
+       "ms": 17.3,
+       "landed_second": 14,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 17.3,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.46,
+        "seek_exact_ms": 0.46,
+        "seek_landed": 14.0
+       }
+      },
+      {
+       "target": 27,
+       "ok": true,
+       "ms": 10.8,
+       "landed_second": 26,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 27.3,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.45,
+        "seek_exact_ms": 8.59,
+        "seek_landed": 27.0
+       }
+      },
+      {
+       "target": 5,
+       "ok": true,
+       "ms": 11.0,
+       "landed_second": 4,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 28.6,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.43,
+        "seek_exact_ms": 9.26,
+        "seek_landed": 5.0
+       }
+      }
+     ],
+     "controls": [
+      {
+       "name": "timecode_advances",
+       "status": "pass",
+       "detail": "read 0 then 2 2 s later"
+      },
+      {
+       "name": "seek_reader_rejects_wrong_target",
+       "status": "pass",
+       "detail": "seek 30: saw 32, wrong 50 seen=None"
+      }
+     ],
+     "ok": true,
+     "covered_reads": 0,
+     "median_ms": 10.8,
+     "p90_ms": 17.3,
+     "n": 8,
+     "failed": 0,
+     "not_tested": 0,
+     "exact": 5,
+     "exact_second": {
+      "median_ms": 14.0,
+      "p90_ms": 28.6,
+      "n": 8
+     },
+     "exact_reached": 8
+    },
+    "steady": {
+     "seconds": 55.0,
+     "cpu_pct_of_one_core": 1.49,
+     "cpu_pct_ticks_reference": 0.71,
+     "processes_seen": 1,
+     "processes_at_end": 1,
+     "private_mb": 51.4,
+     "rss_mb": 109.3,
+     "ok": true,
+     "frames": {
+      "displayed": 1651,
+      "dropped_or_late": 0,
+      "start": {
+       "displayed": 91,
+       "lost": 0,
+       "late": 0,
+       "raw": {
+        "shown": 91,
+        "late": 0,
+        "dropped": 0,
+        "decoded": 93,
+        "skipped": 0,
+        "order_errors": 0,
+        "position": 2.996,
+        "shown_pts": 2.9667,
+        "duration": 60.0,
+        "paused": false,
+        "ended": false,
+        "seeks": 0,
+        "seek_first_ms": 0.0,
+        "seek_exact_ms": 0.0,
+        "seek_landed": 0.0,
+        "width": 1920,
+        "height": 1080,
+        "decoder": "D3D11VA AV1 profile 0 VLD on NVIDIA GeForce RTX 4060 (short slices, 15 NV12 surfaces sampled in place); AV1 MP4, 1800 samples, 30 keyframes",
+        "clock": "sound device (WASAPI, silence)"
+       }
+      },
+      "end": {
+       "displayed": 1742,
+       "lost": 0,
+       "late": 0,
+       "raw": {
+        "shown": 1742,
+        "late": 0,
+        "dropped": 0,
+        "decoded": 1747,
+        "skipped": 0,
+        "order_errors": 0,
+        "position": 58.002,
+        "shown_pts": 58.0,
+        "duration": 60.0,
+        "paused": false,
+        "ended": false,
+        "seeks": 0,
+        "seek_first_ms": 0.0,
+        "seek_exact_ms": 0.0,
+        "seek_landed": 0.0,
+        "width": 1920,
+        "height": 1080,
+        "decoder": "D3D11VA AV1 profile 0 VLD on NVIDIA GeForce RTX 4060 (short slices, 15 NV12 surfaces sampled in place); AV1 MP4, 1800 samples, 30 keyframes",
+        "clock": "sound device (WASAPI, silence)"
+       }
+      },
+      "control_count_matches_clock": "pass"
+     }
+    },
+    "clock": {
+     "controls": [
+      {
+       "name": "timecode_on_screen_matches_clock",
+       "status": "FAIL",
+       "detail": "189 reads over 20 s (0 reads of another window set aside): screen minus clock median -1.5 ms, worst 133.1 ms (limit 86.7: 2 frames + 20 ms), 0 backwards"
+      },
+      {
+       "name": "clock_check_rejects_a_1_s_offset",
+       "status": "pass",
+       "detail": "against clock + 1 s the closest read is 997 ms off (want > 500: the check can fail)"
+      },
+      {
+       "name": "seek_lands_on_requested_second",
+       "status": "pass",
+       "detail": "seek 23 s: screen shows 23 s frame 17 0.6 s later, landed 23.0"
+      }
+     ],
+     "covered_reads": 0,
+     "samples": 189,
+     "window_s": 20,
+     "median_diff_ms": -1.5,
+     "max_abs_diff_ms": 133.1,
+     "limit_ms": 86.7,
+     "backwards": 0,
+     "first_shown_s": 1.0,
+     "last_shown_s": 20.9,
+     "seek_23": {
+      "screen": [
+       23,
+       17
+      ],
+      "landed": 23.0,
+      "first_ms": 0.34,
+      "exact_ms": 9.24
+     },
+     "ok": true
+    }
+   },
+   "wall_s": 185.5
+  },
+  "av1-1080p60.mp4": {
+   "vlc": {
+    "first_frame": {
+     "samples": [
+      {
+       "ok": true,
+       "ms": 529.4
+      },
+      {
+       "ok": true,
+       "ms": 543.0
+      },
+      {
+       "ok": true,
+       "ms": 541.6
+      },
+      {
+       "ok": true,
+       "ms": 540.7
+      },
+      {
+       "ok": true,
+       "ms": 555.3
+      },
+      {
+       "ok": true,
+       "ms": 545.3
+      },
+      {
+       "ok": true,
+       "ms": 547.7
+      },
+      {
+       "ok": true,
+       "ms": 547.6
+      },
+      {
+       "ok": true,
+       "ms": 552.0
+      }
+     ],
+     "warmup": {
+      "ok": true,
+      "ms": 553.6
+     },
+     "median_ms": 545.3,
+     "p90_ms": 552.0,
+     "n": 9,
+     "failed": 0
+    },
+    "seek": {
+     "samples": [
+      {
+       "target": 35,
+       "ok": true,
+       "ms": 152.3,
+       "landed_second": 34,
+       "landed_frame": 59,
+       "exact": false,
+       "exact_ms": 158.2,
+       "exact_frame": 0
+      },
+      {
+       "target": 8,
+       "ok": true,
+       "ms": 99.2,
+       "landed_second": 8,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 99.2,
+       "exact_frame": 0
+      },
+      {
+       "target": 52,
+       "ok": true,
+       "ms": 70.0,
+       "landed_second": 52,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 70.0,
+       "exact_frame": 0
+      },
+      {
+       "target": 20,
+       "ok": true,
+       "ms": 58.4,
+       "landed_second": 20,
+       "landed_frame": 1,
+       "exact": true,
+       "exact_ms": 58.4,
+       "exact_frame": 1
+      },
+      {
+       "target": 44,
+       "ok": true,
+       "ms": 70.4,
+       "landed_second": 44,
+       "landed_frame": 1,
+       "exact": true,
+       "exact_ms": 70.4,
+       "exact_frame": 1
+      },
+      {
+       "target": 14,
+       "ok": true,
+       "ms": 64.5,
+       "landed_second": 14,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 64.5,
+       "exact_frame": 0
+      },
+      {
+       "target": 27,
+       "ok": true,
+       "ms": 110.4,
+       "landed_second": 26,
+       "landed_frame": 59,
+       "exact": false,
+       "exact_ms": 115.2,
+       "exact_frame": 0
+      },
+      {
+       "target": 5,
+       "ok": true,
+       "ms": 77.3,
+       "landed_second": 5,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 77.3,
+       "exact_frame": 0
+      }
+     ],
+     "controls": [
+      {
+       "name": "timecode_advances",
+       "status": "pass",
+       "detail": "read 1 then 3 2 s later"
+      },
+      {
+       "name": "seek_reader_rejects_wrong_target",
+       "status": "pass",
+       "detail": "seek 30: saw 33, wrong 50 seen=None"
+      }
+     ],
+     "ok": true,
+     "covered_reads": 0,
+     "median_ms": 73.8,
+     "p90_ms": 110.4,
+     "n": 8,
+     "failed": 0,
+     "not_tested": 0,
+     "exact": 6,
+     "exact_second": {
+      "median_ms": 73.8,
+      "p90_ms": 115.2,
+      "n": 8
+     },
+     "exact_reached": 8
+    },
+    "steady": {
+     "seconds": 55.03,
+     "cpu_pct_of_one_core": 6.6,
+     "cpu_pct_ticks_reference": 8.89,
+     "processes_seen": 1,
+     "processes_at_end": 1,
+     "private_mb": 62.0,
+     "rss_mb": 144.1,
+     "ok": true,
+     "frames": {
+      "displayed": 3298,
+      "dropped_or_late": 0,
+      "start": {
+       "displayed": 174,
+       "lost": 0,
+       "decoded": 374,
+       "audio_lost": 0,
+       "raw": {
+        "input bytes read": 3733,
+        "input bitrate": 8111,
+        "demux bytes read": 3660,
+        "demux bitrate": 6901,
+        "demux corrupted": 0,
+        "discontinuities": 2,
+        "video decoded": 374,
+        "frames displayed": 174,
+        "frames lost": 0,
+        "audio decoded": 399,
+        "buffers played": 199,
+        "buffers lost": 0
+       }
+      },
+      "end": {
+       "displayed": 3472,
+       "lost": 0,
+       "decoded": 6978,
+       "audio_lost": 0,
+       "raw": {
+        "input bytes read": 51014,
+        "input bitrate": 5853,
+        "demux bytes read": 50936,
+        "demux bitrate": 7798,
+        "demux corrupted": 0,
+        "discontinuities": 2,
+        "video decoded": 6978,
+        "frames displayed": 3472,
+        "frames lost": 0,
+        "audio decoded": 5555,
+        "buffers played": 2777,
+        "buffers lost": 0
+       }
+      },
+      "control_count_matches_clock": "pass"
      }
     }
-   }
+   },
+   "reelport": {
+    "first_frame": {
+     "samples": [
+      {
+       "ok": true,
+       "ms": 332.0,
+       "trace": {
+        "dll entered": 106.062,
+        "file opened": 106.326,
+        "device start": 106.912,
+        "movie read": 107.352,
+        "first sample demuxed": 107.39,
+        "d3d11.dll loaded": 108.429,
+        "window created": 117.054,
+        "sound device ready": 125.214,
+        "window shown": 139.611,
+        "Qt attached": 159.363,
+        "controls shown": 184.627,
+        "device ready": 292.477,
+        "decoder ready": 300.178,
+        "first frame decoded": 312.147,
+        "swap chain ready": 315.79,
+        "first present returned": 316.562
+       }
+      },
+      {
+       "ok": true,
+       "ms": 338.3,
+       "trace": {
+        "dll entered": 105.066,
+        "file opened": 105.381,
+        "device start": 106.168,
+        "movie read": 106.41,
+        "first sample demuxed": 106.43,
+        "d3d11.dll loaded": 108.149,
+        "sound device ready": 122.206,
+        "window created": 133.402,
+        "window shown": 156.531,
+        "Qt attached": 162.754,
+        "controls shown": 193.059,
+        "device ready": 291.68,
+        "decoder ready": 298.584,
+        "first frame decoded": 310.914,
+        "swap chain ready": 314.418,
+        "first present returned": 315.122
+       }
+      },
+      {
+       "ok": true,
+       "ms": 339.1,
+       "trace": {
+        "dll entered": 104.421,
+        "file opened": 104.822,
+        "device start": 105.592,
+        "movie read": 105.787,
+        "first sample demuxed": 105.827,
+        "d3d11.dll loaded": 106.914,
+        "window created": 110.176,
+        "sound device ready": 125.605,
+        "window shown": 131.171,
+        "Qt attached": 158.632,
+        "controls shown": 184.155,
+        "device ready": 295.088,
+        "decoder ready": 303.005,
+        "first frame decoded": 314.467,
+        "swap chain ready": 317.696,
+        "first present returned": 318.288
+       }
+      },
+      {
+       "ok": true,
+       "ms": 343.0,
+       "trace": {
+        "dll entered": 112.902,
+        "file opened": 113.173,
+        "movie read": 114.173,
+        "device start": 114.198,
+        "first sample demuxed": 114.211,
+        "d3d11.dll loaded": 116.136,
+        "window created": 118.898,
+        "sound device ready": 134.635,
+        "window shown": 137.448,
+        "Qt attached": 167.637,
+        "controls shown": 192.242,
+        "device ready": 301.261,
+        "decoder ready": 309.688,
+        "first frame decoded": 322.986,
+        "swap chain ready": 326.354,
+        "first present returned": 327.01
+       }
+      },
+      {
+       "ok": true,
+       "ms": 337.4,
+       "trace": {
+        "dll entered": 103.963,
+        "file opened": 104.291,
+        "device start": 105.091,
+        "movie read": 105.344,
+        "first sample demuxed": 105.387,
+        "d3d11.dll loaded": 107.163,
+        "window created": 114.026,
+        "sound device ready": 121.954,
+        "window shown": 136.053,
+        "Qt attached": 157.29,
+        "controls shown": 180.195,
+        "device ready": 290.432,
+        "decoder ready": 298.299,
+        "first frame decoded": 310.458,
+        "swap chain ready": 314.754,
+        "first present returned": 315.454
+       }
+      },
+      {
+       "ok": true,
+       "ms": 329.2,
+       "trace": {}
+      },
+      {
+       "ok": true,
+       "ms": 326.6,
+       "trace": {
+        "dll entered": 100.722,
+        "file opened": 101.021,
+        "device start": 101.856,
+        "movie read": 102.0,
+        "first sample demuxed": 102.026,
+        "d3d11.dll loaded": 104.118,
+        "window created": 110.074,
+        "sound device ready": 119.317,
+        "window shown": 135.082,
+        "Qt attached": 154.901,
+        "controls shown": 181.203,
+        "device ready": 291.283,
+        "decoder ready": 297.936,
+        "first frame decoded": 309.256,
+        "swap chain ready": 312.493,
+        "first present returned": 313.286
+       }
+      },
+      {
+       "ok": true,
+       "ms": 335.0,
+       "trace": {
+        "dll entered": 103.414,
+        "file opened": 103.68,
+        "device start": 104.422,
+        "movie read": 104.781,
+        "first sample demuxed": 104.806,
+        "d3d11.dll loaded": 105.595,
+        "window created": 110.077,
+        "sound device ready": 122.57,
+        "window shown": 132.677,
+        "Qt attached": 161.379,
+        "controls shown": 190.696,
+        "device ready": 290.243,
+        "decoder ready": 297.581,
+        "first frame decoded": 309.542,
+        "swap chain ready": 313.33,
+        "first present returned": 314.053
+       }
+      },
+      {
+       "ok": true,
+       "ms": 339.2,
+       "trace": {
+        "dll entered": 110.011,
+        "file opened": 110.267,
+        "device start": 111.067,
+        "movie read": 111.275,
+        "first sample demuxed": 111.301,
+        "d3d11.dll loaded": 113.131,
+        "window created": 114.946,
+        "sound device ready": 130.496,
+        "window shown": 135.728,
+        "Qt attached": 169.662,
+        "controls shown": 193.805,
+        "device ready": 301.357,
+        "decoder ready": 309.238,
+        "first frame decoded": 320.299,
+        "swap chain ready": 323.81,
+        "first present returned": 324.515
+       }
+      }
+     ],
+     "warmup": {
+      "ok": true,
+      "ms": 343.1,
+      "trace": {
+       "dll entered": 103.422,
+       "file opened": 103.683,
+       "device start": 104.461,
+       "movie read": 104.682,
+       "first sample demuxed": 104.694,
+       "d3d11.dll loaded": 106.531,
+       "window created": 113.875,
+       "sound device ready": 120.955,
+       "window shown": 140.213,
+       "Qt attached": 161.347,
+       "controls shown": 185.437,
+       "device ready": 301.894,
+       "decoder ready": 311.027,
+       "first frame decoded": 322.733,
+       "swap chain ready": 326.138,
+       "first present returned": 326.787
+      }
+     },
+     "median_ms": 337.4,
+     "p90_ms": 339.2,
+     "n": 9,
+     "failed": 0,
+     "trace_median_ms": {
+      "dll entered": 104.7,
+      "file opened": 105.1,
+      "movie read": 106.1,
+      "first sample demuxed": 106.1,
+      "window created": 114.5,
+      "window shown": 135.9,
+      "sound device ready": 123.9,
+      "device ready": 292.1,
+      "decoder ready": 299.4,
+      "first frame decoded": 311.5,
+      "swap chain ready": 315.3,
+      "first present returned": 316.0,
+      "Qt attached": 160.4,
+      "controls shown": 187.7
+     }
+    },
+    "seek": {
+     "samples": [
+      {
+       "target": 35,
+       "ok": true,
+       "ms": 23.5,
+       "landed_second": 34,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 46.8,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 5.15,
+        "seek_exact_ms": 13.74,
+        "seek_landed": 35.0
+       }
+      },
+      {
+       "target": 8,
+       "ok": true,
+       "ms": 11.1,
+       "landed_second": 8,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 11.1,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 4.25,
+        "seek_exact_ms": 4.25,
+        "seek_landed": 8.0
+       }
+      },
+      {
+       "target": 52,
+       "ok": true,
+       "ms": 5.2,
+       "landed_second": 52,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 5.2,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.32,
+        "seek_exact_ms": 0.32,
+        "seek_landed": 52.0
+       }
+      },
+      {
+       "target": 20,
+       "ok": true,
+       "ms": 11.3,
+       "landed_second": 20,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 11.3,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 3.36,
+        "seek_exact_ms": 3.36,
+        "seek_landed": 20.0
+       }
+      },
+      {
+       "target": 44,
+       "ok": true,
+       "ms": 10.3,
+       "landed_second": 44,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 10.3,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 2.85,
+        "seek_exact_ms": 2.85,
+        "seek_landed": 44.0
+       }
+      },
+      {
+       "target": 14,
+       "ok": true,
+       "ms": 11.6,
+       "landed_second": 14,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 11.6,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.38,
+        "seek_exact_ms": 0.38,
+        "seek_landed": 14.0
+       }
+      },
+      {
+       "target": 27,
+       "ok": true,
+       "ms": 10.1,
+       "landed_second": 26,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 39.9,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 3.34,
+        "seek_exact_ms": 13.21,
+        "seek_landed": 27.0
+       }
+      },
+      {
+       "target": 5,
+       "ok": true,
+       "ms": 11.6,
+       "landed_second": 4,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 40.0,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 2.53,
+        "seek_exact_ms": 13.11,
+        "seek_landed": 5.0
+       }
+      }
+     ],
+     "controls": [
+      {
+       "name": "timecode_advances",
+       "status": "pass",
+       "detail": "read 0 then 2 2 s later"
+      },
+      {
+       "name": "seek_reader_rejects_wrong_target",
+       "status": "pass",
+       "detail": "seek 30: saw 32, wrong 50 seen=None"
+      }
+     ],
+     "ok": true,
+     "covered_reads": 0,
+     "median_ms": 11.2,
+     "p90_ms": 11.6,
+     "n": 8,
+     "failed": 0,
+     "not_tested": 0,
+     "exact": 5,
+     "exact_second": {
+      "median_ms": 11.4,
+      "p90_ms": 40.0,
+      "n": 8
+     },
+     "exact_reached": 8
+    },
+    "steady": {
+     "seconds": 55.0,
+     "cpu_pct_of_one_core": 2.35,
+     "cpu_pct_ticks_reference": 1.87,
+     "processes_seen": 1,
+     "processes_at_end": 1,
+     "private_mb": 54.0,
+     "rss_mb": 111.9,
+     "ok": true,
+     "frames": {
+      "displayed": 3300,
+      "dropped_or_late": 0,
+      "start": {
+       "displayed": 180,
+       "lost": 0,
+       "late": 0,
+       "raw": {
+        "shown": 180,
+        "late": 0,
+        "dropped": 0,
+        "decoded": 184,
+        "skipped": 0,
+        "order_errors": 0,
+        "position": 2.9784,
+        "shown_pts": 2.9667,
+        "duration": 60.0,
+        "paused": false,
+        "ended": false,
+        "seeks": 0,
+        "seek_first_ms": 0.0,
+        "seek_exact_ms": 0.0,
+        "seek_landed": 0.0,
+        "width": 1920,
+        "height": 1080,
+        "decoder": "D3D11VA AV1 profile 0 VLD on NVIDIA GeForce RTX 4060 (short slices, 15 NV12 surfaces sampled in place); AV1 MP4, 3600 samples, 30 keyframes",
+        "clock": "sound device (WASAPI, silence)"
+       }
+      },
+      "end": {
+       "displayed": 3480,
+       "lost": 0,
+       "late": 0,
+       "raw": {
+        "shown": 3480,
+        "late": 0,
+        "dropped": 0,
+        "decoded": 3486,
+        "skipped": 0,
+        "order_errors": 0,
+        "position": 57.9783,
+        "shown_pts": 57.9667,
+        "duration": 60.0,
+        "paused": false,
+        "ended": false,
+        "seeks": 0,
+        "seek_first_ms": 0.0,
+        "seek_exact_ms": 0.0,
+        "seek_landed": 0.0,
+        "width": 1920,
+        "height": 1080,
+        "decoder": "D3D11VA AV1 profile 0 VLD on NVIDIA GeForce RTX 4060 (short slices, 15 NV12 surfaces sampled in place); AV1 MP4, 3600 samples, 30 keyframes",
+        "clock": "sound device (WASAPI, silence)"
+       }
+      },
+      "control_count_matches_clock": "pass"
+     }
+    },
+    "clock": {
+     "controls": [
+      {
+       "name": "timecode_on_screen_matches_clock",
+       "status": "pass",
+       "detail": "189 reads over 20 s (0 reads of another window set aside): screen minus clock median -5.6 ms, worst 49.6 ms (limit 53.3: 2 frames + 20 ms), 0 backwards"
+      },
+      {
+       "name": "clock_check_rejects_a_1_s_offset",
+       "status": "pass",
+       "detail": "against clock + 1 s the closest read is 995 ms off (want > 500: the check can fail)"
+      },
+      {
+       "name": "seek_lands_on_requested_second",
+       "status": "pass",
+       "detail": "seek 23 s: screen shows 23 s frame 35 0.6 s later, landed 23.0"
+      }
+     ],
+     "covered_reads": 0,
+     "samples": 189,
+     "window_s": 20,
+     "median_diff_ms": -5.6,
+     "max_abs_diff_ms": 49.6,
+     "limit_ms": 53.3,
+     "backwards": 0,
+     "first_shown_s": 1.0,
+     "last_shown_s": 20.867,
+     "seek_23": {
+      "screen": [
+       23,
+       35
+      ],
+      "landed": 23.0,
+      "first_ms": 2.5,
+      "exact_ms": 11.97
+     },
+     "ok": true
+    }
+   },
+   "wall_s": 185.5
+  },
+  "av1-2160p60.mp4": {
+   "vlc": {
+    "first_frame": {
+     "samples": [
+      {
+       "ok": true,
+       "ms": 549.4
+      },
+      {
+       "ok": true,
+       "ms": 545.4
+      },
+      {
+       "ok": true,
+       "ms": 555.3
+      },
+      {
+       "ok": true,
+       "ms": 550.5
+      },
+      {
+       "ok": true,
+       "ms": 545.9
+      },
+      {
+       "ok": true,
+       "ms": 563.4
+      },
+      {
+       "ok": true,
+       "ms": 573.5
+      },
+      {
+       "ok": true,
+       "ms": 563.6
+      },
+      {
+       "ok": true,
+       "ms": 558.8
+      }
+     ],
+     "warmup": {
+      "ok": true,
+      "ms": 564.9
+     },
+     "median_ms": 555.3,
+     "p90_ms": 563.6,
+     "n": 9,
+     "failed": 0
+    },
+    "seek": {
+     "samples": [
+      {
+       "target": 35,
+       "ok": true,
+       "ms": 264.8,
+       "landed_second": 34,
+       "landed_frame": 59,
+       "exact": false,
+       "exact_ms": 270.5,
+       "exact_frame": 2
+      },
+      {
+       "target": 8,
+       "ok": true,
+       "ms": 263.0,
+       "landed_second": 7,
+       "landed_frame": 59,
+       "exact": false,
+       "exact_ms": 274.7,
+       "exact_frame": 1
+      },
+      {
+       "target": 52,
+       "ok": true,
+       "ms": 58.7,
+       "landed_second": 52,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 58.7,
+       "exact_frame": 0
+      },
+      {
+       "target": 20,
+       "ok": true,
+       "ms": 69.2,
+       "landed_second": 20,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 69.2,
+       "exact_frame": 0
+      },
+      {
+       "target": 44,
+       "ok": true,
+       "ms": 69.5,
+       "landed_second": 44,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 69.5,
+       "exact_frame": 0
+      },
+      {
+       "target": 14,
+       "ok": true,
+       "ms": 70.0,
+       "landed_second": 14,
+       "landed_frame": 2,
+       "exact": true,
+       "exact_ms": 70.0,
+       "exact_frame": 2
+      },
+      {
+       "target": 27,
+       "ok": true,
+       "ms": 188.7,
+       "landed_second": 26,
+       "landed_frame": 59,
+       "exact": false,
+       "exact_ms": 192.8,
+       "exact_frame": 0
+      },
+      {
+       "target": 5,
+       "ok": true,
+       "ms": 193.3,
+       "landed_second": 4,
+       "landed_frame": 59,
+       "exact": false,
+       "exact_ms": 205.2,
+       "exact_frame": 2
+      }
+     ],
+     "controls": [
+      {
+       "name": "timecode_advances",
+       "status": "pass",
+       "detail": "read 1 then 3 2 s later"
+      },
+      {
+       "name": "seek_reader_rejects_wrong_target",
+       "status": "pass",
+       "detail": "seek 30: saw 32, wrong 50 seen=None"
+      }
+     ],
+     "ok": true,
+     "covered_reads": 0,
+     "median_ms": 129.3,
+     "p90_ms": 263.0,
+     "n": 8,
+     "failed": 0,
+     "not_tested": 0,
+     "exact": 4,
+     "exact_second": {
+      "median_ms": 131.4,
+      "p90_ms": 270.5,
+      "n": 8
+     },
+     "exact_reached": 8
+    },
+    "steady": {
+     "seconds": 55.03,
+     "cpu_pct_of_one_core": 6.84,
+     "cpu_pct_ticks_reference": 13.74,
+     "processes_seen": 1,
+     "processes_at_end": 1,
+     "private_mb": 97.7,
+     "rss_mb": 179.8,
+     "ok": true,
+     "frames": {
+      "displayed": 3300,
+      "dropped_or_late": 0,
+      "start": {
+       "displayed": 159,
+       "lost": 0,
+       "decoded": 346,
+       "audio_lost": 0,
+       "raw": {
+        "input bytes read": 13072,
+        "input bitrate": 28802,
+        "demux bytes read": 12998,
+        "demux bitrate": 26934,
+        "demux corrupted": 0,
+        "discontinuities": 2,
+        "video decoded": 346,
+        "frames displayed": 159,
+        "frames lost": 0,
+        "audio decoded": 375,
+        "buffers played": 187,
+        "buffers lost": 0
+       }
+      },
+      "end": {
+       "displayed": 3459,
+       "lost": 0,
+       "decoded": 6946,
+       "audio_lost": 0,
+       "raw": {
+        "input bytes read": 190237,
+        "input bitrate": 24877,
+        "demux bytes read": 190153,
+        "demux bitrate": 23950,
+        "demux corrupted": 0,
+        "discontinuities": 2,
+        "video decoded": 6946,
+        "frames displayed": 3459,
+        "frames lost": 0,
+        "audio decoded": 5531,
+        "buffers played": 2765,
+        "buffers lost": 0
+       }
+      },
+      "control_count_matches_clock": "pass"
+     }
+    }
+   },
+   "reelport": {
+    "first_frame": {
+     "samples": [
+      {
+       "ok": true,
+       "ms": 330.6,
+       "trace": {
+        "dll entered": 104.064,
+        "file opened": 104.39,
+        "device start": 105.315,
+        "movie read": 105.405,
+        "first sample demuxed": 105.474,
+        "d3d11.dll loaded": 107.275,
+        "window created": 110.822,
+        "sound device ready": 123.814,
+        "window shown": 130.022,
+        "Qt attached": 154.037,
+        "controls shown": 177.789,
+        "device ready": 291.371,
+        "decoder ready": 300.322,
+        "first frame decoded": 311.789,
+        "swap chain ready": 315.97,
+        "first present returned": 316.829
+       }
+      },
+      {
+       "ok": true,
+       "ms": 336.4,
+       "trace": {
+        "dll entered": 104.883,
+        "file opened": 105.712,
+        "device start": 106.075,
+        "movie read": 106.59,
+        "first sample demuxed": 106.606,
+        "d3d11.dll loaded": 107.781,
+        "window created": 111.23,
+        "sound device ready": 127.528,
+        "window shown": 130.149,
+        "Qt attached": 161.28,
+        "controls shown": 191.176,
+        "device ready": 295.336,
+        "decoder ready": 303.886,
+        "first frame decoded": 316.23,
+        "swap chain ready": 320.406,
+        "first present returned": 321.152
+       }
+      },
+      {
+       "ok": true,
+       "ms": 346.8,
+       "trace": {
+        "dll entered": 111.634,
+        "file opened": 111.891,
+        "device start": 112.749,
+        "movie read": 112.896,
+        "first sample demuxed": 112.93,
+        "d3d11.dll loaded": 114.88,
+        "window created": 117.109,
+        "sound device ready": 133.474,
+        "window shown": 139.669,
+        "Qt attached": 166.142,
+        "controls shown": 191.485,
+        "device ready": 303.254,
+        "decoder ready": 311.813,
+        "first frame decoded": 324.714,
+        "swap chain ready": 327.962,
+        "first present returned": 328.621
+       }
+      },
+      {
+       "ok": true,
+       "ms": 331.4,
+       "trace": {
+        "dll entered": 100.216,
+        "file opened": 100.498,
+        "device start": 101.302,
+        "movie read": 101.506,
+        "first sample demuxed": 101.584,
+        "d3d11.dll loaded": 103.283,
+        "window created": 105.138,
+        "sound device ready": 121.522,
+        "window shown": 122.864,
+        "Qt attached": 155.771,
+        "controls shown": 183.85,
+        "device ready": 286.85,
+        "decoder ready": 295.661,
+        "first frame decoded": 307.562,
+        "swap chain ready": 311.018,
+        "first present returned": 311.726
+       }
+      },
+      {
+       "ok": true,
+       "ms": 328.6,
+       "trace": {
+        "dll entered": 100.8,
+        "file opened": 101.091,
+        "device start": 101.824,
+        "movie read": 102.13,
+        "first sample demuxed": 102.166,
+        "d3d11.dll loaded": 104.021,
+        "window created": 105.771,
+        "sound device ready": 122.403,
+        "window shown": 125.552,
+        "Qt attached": 153.147,
+        "controls shown": 181.834,
+        "device ready": 289.875,
+        "decoder ready": 298.771,
+        "first frame decoded": 310.712,
+        "swap chain ready": 314.234,
+        "first present returned": 315.114
+       }
+      },
+      {
+       "ok": true,
+       "ms": 337.0,
+       "trace": {
+        "dll entered": 103.112,
+        "file opened": 103.405,
+        "device start": 104.158,
+        "movie read": 104.381,
+        "first sample demuxed": 104.445,
+        "d3d11.dll loaded": 106.168,
+        "window created": 108.318,
+        "sound device ready": 123.725,
+        "window shown": 128.171,
+        "Qt attached": 157.23,
+        "controls shown": 179.722,
+        "device ready": 293.608,
+        "decoder ready": 302.333,
+        "first frame decoded": 315.504,
+        "swap chain ready": 319.066,
+        "first present returned": 319.832
+       }
+      },
+      {
+       "ok": true,
+       "ms": 349.6,
+       "trace": {
+        "dll entered": 106.475,
+        "file opened": 106.741,
+        "device start": 107.483,
+        "movie read": 107.797,
+        "first sample demuxed": 107.885,
+        "d3d11.dll loaded": 109.718,
+        "window created": 111.656,
+        "sound device ready": 129.008,
+        "window shown": 134.832,
+        "Qt attached": 158.739,
+        "controls shown": 192.006,
+        "device ready": 300.214,
+        "decoder ready": 309.05,
+        "first frame decoded": 321.922,
+        "swap chain ready": 325.59,
+        "first present returned": 326.373
+       }
+      },
+      {
+       "ok": true,
+       "ms": 338.5,
+       "trace": {
+        "dll entered": 108.366,
+        "file opened": 108.781,
+        "device start": 109.437,
+        "movie read": 109.752,
+        "first sample demuxed": 109.773,
+        "d3d11.dll loaded": 111.53,
+        "window created": 113.995,
+        "sound device ready": 129.075,
+        "window shown": 133.645,
+        "Qt attached": 161.869,
+        "controls shown": 192.755,
+        "device ready": 293.789,
+        "decoder ready": 302.517,
+        "first frame decoded": 314.902,
+        "swap chain ready": 318.17,
+        "first present returned": 318.875
+       }
+      },
+      {
+       "ok": true,
+       "ms": 328.8,
+       "trace": {
+        "dll entered": 105.93,
+        "file opened": 106.269,
+        "device start": 107.003,
+        "movie read": 107.333,
+        "first sample demuxed": 107.373,
+        "d3d11.dll loaded": 109.301,
+        "sound device ready": 123.638,
+        "window created": 126.134,
+        "window shown": 146.382,
+        "Qt attached": 161.869,
+        "controls shown": 192.758,
+        "device ready": 284.931,
+        "decoder ready": 293.742,
+        "first frame decoded": 307.29,
+        "swap chain ready": 311.682,
+        "first present returned": 312.451
+       }
+      }
+     ],
+     "warmup": {
+      "ok": true,
+      "ms": 325.5,
+      "trace": {
+       "dll entered": 102.714,
+       "file opened": 103.086,
+       "device start": 103.907,
+       "movie read": 104.078,
+       "first sample demuxed": 104.155,
+       "d3d11.dll loaded": 106.054,
+       "sound device ready": 118.877,
+       "window created": 119.722,
+       "window shown": 139.662,
+       "Qt attached": 160.038,
+       "controls shown": 188.829,
+       "device ready": 285.853,
+       "decoder ready": 294.56,
+       "first frame decoded": 307.654,
+       "swap chain ready": 311.525,
+       "first present returned": 312.611
+      }
+     },
+     "median_ms": 336.4,
+     "p90_ms": 346.8,
+     "n": 9,
+     "failed": 0,
+     "trace_median_ms": {
+      "dll entered": 104.9,
+      "file opened": 105.7,
+      "movie read": 106.6,
+      "first sample demuxed": 106.6,
+      "window created": 111.2,
+      "window shown": 130.1,
+      "sound device ready": 123.8,
+      "device ready": 293.6,
+      "decoder ready": 302.3,
+      "first frame decoded": 314.9,
+      "swap chain ready": 318.2,
+      "first present returned": 318.9,
+      "Qt attached": 158.7,
+      "controls shown": 191.2
+     }
+    },
+    "seek": {
+     "samples": [
+      {
+       "target": 35,
+       "ok": true,
+       "ms": 24.0,
+       "landed_second": 34,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 117.0,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.35,
+        "seek_exact_ms": 47.67,
+        "seek_landed": 35.0
+       }
+      },
+      {
+       "target": 8,
+       "ok": true,
+       "ms": 11.2,
+       "landed_second": 8,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 11.2,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.54,
+        "seek_exact_ms": 0.54,
+        "seek_landed": 8.0
+       }
+      },
+      {
+       "target": 52,
+       "ok": true,
+       "ms": 10.8,
+       "landed_second": 52,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 10.8,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 4.81,
+        "seek_exact_ms": 4.81,
+        "seek_landed": 52.0
+       }
+      },
+      {
+       "target": 20,
+       "ok": true,
+       "ms": 11.3,
+       "landed_second": 20,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 11.3,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 0.38,
+        "seek_exact_ms": 0.38,
+        "seek_landed": 20.0
+       }
+      },
+      {
+       "target": 44,
+       "ok": true,
+       "ms": 16.1,
+       "landed_second": 44,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 16.1,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 3.34,
+        "seek_exact_ms": 3.34,
+        "seek_landed": 44.0
+       }
+      },
+      {
+       "target": 14,
+       "ok": true,
+       "ms": 11.7,
+       "landed_second": 14,
+       "landed_frame": 0,
+       "exact": true,
+       "exact_ms": 11.7,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 3.89,
+        "seek_exact_ms": 3.89,
+        "seek_landed": 14.0
+       }
+      },
+      {
+       "target": 27,
+       "ok": true,
+       "ms": 15.6,
+       "landed_second": 26,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 150.5,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 2.6,
+        "seek_exact_ms": 77.45,
+        "seek_landed": 27.0
+       }
+      },
+      {
+       "target": 5,
+       "ok": true,
+       "ms": 10.8,
+       "landed_second": 4,
+       "landed_frame": 0,
+       "exact": false,
+       "exact_ms": 87.2,
+       "exact_frame": 0,
+       "internal": {
+        "seek_first_ms": 3.78,
+        "seek_exact_ms": 42.38,
+        "seek_landed": 5.0
+       }
+      }
+     ],
+     "controls": [
+      {
+       "name": "timecode_advances",
+       "status": "pass",
+       "detail": "read 0 then 2 2 s later"
+      },
+      {
+       "name": "seek_reader_rejects_wrong_target",
+       "status": "pass",
+       "detail": "seek 30: saw 33, wrong 50 seen=None"
+      }
+     ],
+     "ok": true,
+     "covered_reads": 0,
+     "median_ms": 11.5,
+     "p90_ms": 16.1,
+     "n": 8,
+     "failed": 0,
+     "not_tested": 0,
+     "exact": 5,
+     "exact_second": {
+      "median_ms": 13.9,
+      "p90_ms": 117.0,
+      "n": 8
+     },
+     "exact_reached": 8
+    },
+    "steady": {
+     "seconds": 55.0,
+     "cpu_pct_of_one_core": 2.5,
+     "cpu_pct_ticks_reference": 0.94,
+     "processes_seen": 1,
+     "processes_at_end": 1,
+     "private_mb": 105.2,
+     "rss_mb": 162.1,
+     "ok": true,
+     "frames": {
+      "displayed": 3300,
+      "dropped_or_late": 0,
+      "start": {
+       "displayed": 182,
+       "lost": 0,
+       "late": 0,
+       "raw": {
+        "shown": 182,
+        "late": 0,
+        "dropped": 0,
+        "decoded": 185,
+        "skipped": 0,
+        "order_errors": 0,
+        "position": 3.0013,
+        "shown_pts": 3.0,
+        "duration": 60.0,
+        "paused": false,
+        "ended": false,
+        "seeks": 0,
+        "seek_first_ms": 0.0,
+        "seek_exact_ms": 0.0,
+        "seek_landed": 0.0,
+        "width": 3840,
+        "height": 2160,
+        "decoder": "D3D11VA AV1 profile 0 VLD on NVIDIA GeForce RTX 4060 (short slices, 15 NV12 surfaces sampled in place); AV1 MP4, 3600 samples, 30 keyframes",
+        "clock": "sound device (WASAPI, silence)"
+       }
+      },
+      "end": {
+       "displayed": 3482,
+       "lost": 0,
+       "late": 0,
+       "raw": {
+        "shown": 3482,
+        "late": 0,
+        "dropped": 0,
+        "decoded": 3487,
+        "skipped": 0,
+        "order_errors": 0,
+        "position": 58.0014,
+        "shown_pts": 58.0,
+        "duration": 60.0,
+        "paused": false,
+        "ended": false,
+        "seeks": 0,
+        "seek_first_ms": 0.0,
+        "seek_exact_ms": 0.0,
+        "seek_landed": 0.0,
+        "width": 3840,
+        "height": 2160,
+        "decoder": "D3D11VA AV1 profile 0 VLD on NVIDIA GeForce RTX 4060 (short slices, 15 NV12 surfaces sampled in place); AV1 MP4, 3600 samples, 30 keyframes",
+        "clock": "sound device (WASAPI, silence)"
+       }
+      },
+      "control_count_matches_clock": "pass"
+     }
+    },
+    "clock": {
+     "controls": [
+      {
+       "name": "timecode_on_screen_matches_clock",
+       "status": "pass",
+       "detail": "189 reads over 20 s (0 reads of another window set aside): screen minus clock median -9.6 ms, worst 21.7 ms (limit 53.3: 2 frames + 20 ms), 0 backwards"
+      },
+      {
+       "name": "clock_check_rejects_a_1_s_offset",
+       "status": "pass",
+       "detail": "against clock + 1 s the closest read is 998 ms off (want > 500: the check can fail)"
+      },
+      {
+       "name": "seek_lands_on_requested_second",
+       "status": "pass",
+       "detail": "seek 23 s: screen shows 23 s frame 30 0.6 s later, landed 23.0"
+      }
+     ],
+     "covered_reads": 0,
+     "samples": 189,
+     "window_s": 20,
+     "median_diff_ms": -9.6,
+     "max_abs_diff_ms": 21.7,
+     "limit_ms": 53.3,
+     "backwards": 0,
+     "first_shown_s": 0.983,
+     "last_shown_s": 20.9,
+     "seek_23": {
+      "screen": [
+       23,
+       30
+      ],
+      "landed": 23.0,
+      "first_ms": 3.66,
+      "exact_ms": 75.45
+     },
+     "ok": true
+    }
+   },
+   "wall_s": 186.5
+  },
+  "hevc-1080p60.mkv": {
+   "vlc": {},
+   "reelport": {
+    "clock": {
+     "controls": [
+      {
+       "name": "timecode_on_screen_matches_clock",
+       "status": "pass",
+       "detail": "189 reads over 20 s (0 reads of another window set aside): screen minus clock median -6.3 ms, worst 19.8 ms (limit 53.3: 2 frames + 20 ms), 0 backwards"
+      },
+      {
+       "name": "clock_check_rejects_a_1_s_offset",
+       "status": "pass",
+       "detail": "against clock + 1 s the closest read is 997 ms off (want > 500: the check can fail)"
+      },
+      {
+       "name": "seek_lands_on_requested_second",
+       "status": "pass",
+       "detail": "seek 23 s: screen shows 23 s frame 35 0.6 s later, landed 23.0"
+      }
+     ],
+     "covered_reads": 0,
+     "samples": 189,
+     "window_s": 20,
+     "median_diff_ms": -6.3,
+     "max_abs_diff_ms": 19.8,
+     "limit_ms": 53.3,
+     "backwards": 0,
+     "first_shown_s": 0.983,
+     "last_shown_s": 20.9,
+     "seek_23": {
+      "screen": [
+       23,
+       35
+      ],
+      "landed": 23.0,
+      "first_ms": 3.52,
+      "exact_ms": 14.5
+     },
+     "ok": true
+    }
+   },
+   "wall_s": 23.2
+  },
+  "hevc-2160p60.mkv": {
+   "vlc": {},
+   "reelport": {
+    "clock": {
+     "controls": [
+      {
+       "name": "timecode_on_screen_matches_clock",
+       "status": "pass",
+       "detail": "189 reads over 20 s (0 reads of another window set aside): screen minus clock median -5.3 ms, worst 20.8 ms (limit 53.3: 2 frames + 20 ms), 0 backwards"
+      },
+      {
+       "name": "clock_check_rejects_a_1_s_offset",
+       "status": "pass",
+       "detail": "against clock + 1 s the closest read is 995 ms off (want > 500: the check can fail)"
+      },
+      {
+       "name": "seek_lands_on_requested_second",
+       "status": "pass",
+       "detail": "seek 23 s: screen shows 23 s frame 30 0.6 s later, landed 23.0"
+      }
+     ],
+     "covered_reads": 0,
+     "samples": 189,
+     "window_s": 20,
+     "median_diff_ms": -5.3,
+     "max_abs_diff_ms": 20.8,
+     "limit_ms": 53.3,
+     "backwards": 0,
+     "first_shown_s": 0.983,
+     "last_shown_s": 20.9,
+     "seek_23": {
+      "screen": [
+       23,
+       30
+      ],
+      "landed": 23.0,
+      "first_ms": 3.88,
+      "exact_ms": 78.69
+     },
+     "ok": true
+    }
+   },
+   "wall_s": 23.3
   }
  },
- "skipped": []
+ "skipped": [],
+ "table": [
+  {
+   "file": "av1-1080p30.mp4",
+   "player": "vlc",
+   "first_median_ms": 551.5,
+   "first_p90_ms": 564.5,
+   "seek_first_median_ms": 64.2,
+   "seek_exact_median_ms": 64.2,
+   "cpu_pct_of_core": 4.21,
+   "private_mb": 59.4,
+   "dropped": 0,
+   "shown": 1658,
+   "late": null
+  },
+  {
+   "file": "av1-1080p30.mp4",
+   "player": "reelport",
+   "first_median_ms": 333.3,
+   "first_p90_ms": 341.4,
+   "seek_first_median_ms": 10.8,
+   "seek_exact_median_ms": 14.0,
+   "cpu_pct_of_core": 1.49,
+   "private_mb": 51.4,
+   "dropped": 0,
+   "shown": 1651,
+   "vs_vlc": {
+    "first_frame": "win",
+    "seek_first": "win",
+    "seek_exact": "win",
+    "cpu": "win",
+    "memory": "win",
+    "dropped": "tie"
+   },
+   "late": 0
+  },
+  {
+   "file": "av1-1080p60.mp4",
+   "player": "vlc",
+   "first_median_ms": 545.3,
+   "first_p90_ms": 552.0,
+   "seek_first_median_ms": 73.8,
+   "seek_exact_median_ms": 73.8,
+   "cpu_pct_of_core": 6.6,
+   "private_mb": 62.0,
+   "dropped": 0,
+   "shown": 3298,
+   "late": null
+  },
+  {
+   "file": "av1-1080p60.mp4",
+   "player": "reelport",
+   "first_median_ms": 337.4,
+   "first_p90_ms": 339.2,
+   "seek_first_median_ms": 11.2,
+   "seek_exact_median_ms": 11.4,
+   "cpu_pct_of_core": 2.35,
+   "private_mb": 54.0,
+   "dropped": 0,
+   "shown": 3300,
+   "vs_vlc": {
+    "first_frame": "win",
+    "seek_first": "win",
+    "seek_exact": "win",
+    "cpu": "win",
+    "memory": "win",
+    "dropped": "tie"
+   },
+   "late": 0
+  },
+  {
+   "file": "av1-2160p60.mp4",
+   "player": "vlc",
+   "first_median_ms": 555.3,
+   "first_p90_ms": 563.6,
+   "seek_first_median_ms": 129.3,
+   "seek_exact_median_ms": 131.4,
+   "cpu_pct_of_core": 6.84,
+   "private_mb": 97.7,
+   "dropped": 0,
+   "shown": 3300,
+   "late": null
+  },
+  {
+   "file": "av1-2160p60.mp4",
+   "player": "reelport",
+   "first_median_ms": 336.4,
+   "first_p90_ms": 346.8,
+   "seek_first_median_ms": 11.5,
+   "seek_exact_median_ms": 13.9,
+   "cpu_pct_of_core": 2.5,
+   "private_mb": 105.2,
+   "dropped": 0,
+   "shown": 3300,
+   "vs_vlc": {
+    "first_frame": "win",
+    "seek_first": "win",
+    "seek_exact": "win",
+    "cpu": "win",
+    "memory": "lose",
+    "dropped": "tie"
+   },
+   "late": 0
+  }
+ ],
+ "wall_s_last": 47.7,
+ "wall_s": 47.7
 }
