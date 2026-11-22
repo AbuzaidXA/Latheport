@@ -682,12 +682,13 @@ class ReelportNative(Reelport):
 class ReelportPlayer(ReelportPy):
     """reelport M2 in host A (PyInstaller + PySide6, the DLL called on its first line): H.264 in MP4 decoded on
     the graphics card (D3D11VA), pictures sampled in place by the renderer, shown on vsync against the sound
-    device's clock (a stream of silence: sound is not decoded in M2). Driven through the C interface over host
-    A's --control port (seek, stats, position)."""
+    device's clock. Since M6 stage 4 it decodes and plays sound itself (WAV, FLAC, Vorbis; sound files play
+    without the render thread, which m6sound.py measures through the loopback capture). Driven through the C
+    interface over host A's --control port (seek, stats, position)."""
     name = "reelport"
     version = "0.0.1 (M2 zero-copy)"
     reports_stats = True
-    sound_only = "M2 plays H.264 video in MP4 only (sound is not decoded yet)"
+    sound_only = "reelport plays WAV, FLAC and Ogg sound files (m6sound.py); the corpus' MP3 is not decoded"
     default_flags = 0
 
     def __init__(self, path: Path, flags: int | None = None, extra: list[str] | None = None):
