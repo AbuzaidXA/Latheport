@@ -365,8 +365,11 @@ def seek_session(cls, path: Path, video: dict) -> dict:
 
 
 # ---- clock ---------------------------------------------------------------------------------------------------------
-def clock_check(path: Path, video: dict, seconds: int) -> dict:
-    """The time code on screen against rp_position, every 100 ms for `seconds`, then a seek to 23 s."""
+def clock_check(path: Path, video: dict, seconds: int, misread: dict | None = None) -> dict:
+    """The time code on screen against rp_position, every 100 ms for `seconds`, then a seek to 23 s. misread: time
+    codes that the file's own encoded pictures read as (code -> the frame numbers showing it, from FFmpeg's frames):
+    a read beyond the limit that one of those frames explains (that frame is within the limit of the clock) is set
+    aside and counted, not failed."""
     fps = fps_of(video)
     p = ReelportPlayer(path)
     tc = None
@@ -379,7 +382,8 @@ def clock_check(path: Path, video: dict, seconds: int) -> dict:
         time.sleep(1.0)
         rect = p.video_rect(2.0)
         tc = measure.Timecode(rect, video["width"], video["height"], pids=p.pids)
-        diffs, shown = [], []
+        diffs, shown, explained = [], [], []
+        limit = 2 / fps + 0.02
         end = time.perf_counter() + seconds
         while time.perf_counter() < end:
             a = p.position()
@@ -390,16 +394,21 @@ def clock_check(path: Path, video: dict, seconds: int) -> dict:
             if r is not None:
                 # only reads of reelport's own window count (another window over the time code: not tested)
                 t = r[0] + r[1] / fps
+                clock = (a + b) / 2
+                if abs(t - clock) > limit and any(abs(k / fps - clock) <= limit for k in (misread or {}).get(tuple(r), ())):
+                    # the encoded picture of a frame near the clock reads as this code (FFmpeg's frame does too)
+                    explained.append([list(r), round((t - clock) * 1000, 1)])
+                    continue
                 shown.append(t)
-                diffs.append(t - (a + b) / 2)
+                diffs.append(t - clock)
             time.sleep(0.1)
         out["covered_reads"] = tc.owner.foreign
+        out["encoded_misreads"] = explained
         if not diffs:
             out["controls"].append(measure.control("timecode_on_screen_matches_clock", None, covered_by(tc)))
             out["controls"].append(measure.control("clock_check_rejects_a_1_s_offset", None, covered_by(tc)))
         else:
             backwards = sum(1 for x, y in itertools.pairwise(shown) if y < x)
-            limit = 2 / fps + 0.02
             worst = max(abs(d) for d in diffs)
             out.update(samples=len(diffs), window_s=seconds, median_diff_ms=round(statistics.median(diffs) * 1000, 1),
                        max_abs_diff_ms=round(worst * 1000, 1), limit_ms=round(limit * 1000, 1), backwards=backwards,
@@ -408,7 +417,8 @@ def clock_check(path: Path, video: dict, seconds: int) -> dict:
                 "timecode_on_screen_matches_clock", worst <= limit and backwards == 0,
                 f"{len(diffs)} reads over {seconds} s ({tc.owner.foreign} reads of another window set aside): screen "
                 f"minus clock median {out['median_diff_ms']} ms, worst {out['max_abs_diff_ms']} ms (limit "
-                f"{out['limit_ms']}: 2 frames + 20 ms), {backwards} backwards"))
+                f"{out['limit_ms']}: 2 frames + 20 ms), {backwards} backwards; {len(explained)} reads set aside as the "
+                f"file's own misread time codes {explained[:3]}"))
             off = min(abs(d - 1.0) for d in diffs)
             out["controls"].append(measure.control(
                 "clock_check_rejects_a_1_s_offset", off > 0.5, f"against clock + 1 s the closest read is "

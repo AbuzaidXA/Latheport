@@ -1,5 +1,5 @@
-"""M6: Matroska/WebM and the other codecs on the graphics card (stage 2: AV1). reelport (its own MP4 and
-Matroska readers, D3D11VA decoding of H.264, HEVC and AV1, pictures sampled in place) against VLC 3.0.24 with
+"""M6: Matroska/WebM and the other codecs on the graphics card (stage 3: VP9). reelport (its own MP4 and
+Matroska readers, D3D11VA decoding of H.264, HEVC, AV1 and VP9, pictures sampled in place) against VLC 3.0.24 with
 its defaults (hardware decoding) on every video of the corpus, with the black backdrop behind the players.
 
     python benchmarks/scorecard/m6.py clips                      (test clips into work/m6/clips, FFmpeg)
@@ -9,7 +9,8 @@ its defaults (hardware decoding) on every video of the corpus, with the black ba
 
 frames   For each corpus video reelport plays and each 10-bit clip: 300 frames from the start and 50 from each of
          three mid-GOP seek points (450 per file); for the short AV1 feature clips (superres, loop restoration,
-         segmentation, odd sizes, WebM, a live recording, film grain) 60 from the start and 20 mid-GOP. Decoded by
+         segmentation, odd sizes, WebM, a live recording, film grain) 60 from the start and 20 mid-GOP; for the
+         VP9 clips (work/m6/clips/make-vp9-stage3.ps1) 85 from the start and 30 mid-GOP. Decoded by
          reelport.dll (rp_decode_frames: copied to a staging texture for this test only, NV12 or P010) and by
          FFmpeg (-pix_fmt nv12 or p010le), compared byte for byte; once per file also against FFmpeg decoding
          from frame 0 without seeking, the frames picked by number; the corpus' own reference frames too.
@@ -20,10 +21,11 @@ frames   For each corpus video reelport plays and each 10-bit clip: 300 frames f
 run      Per file, players taking turns: first frame (warm launches, the order flipping each run), seek (8 seeks
          per session: first picture and exact second read off the screen), steady (CPU by cycle counts over
          --seconds, private memory, shown/dropped/late) and, for reelport on the new codecs, clock (the time code
-         on screen against rp_position for 20 s, as m2.py). Every time code read first checks that the window
-         under it is the measured player's (WindowFromPoint and its owner process); a read of another window is
-         set aside as not tested. A file reelport cannot play yet is written down as "not played" with its
-         message (VLC is still measured), not as a failure.
+         on screen against rp_position for 20 s, as m2.py; a read beyond the limit whose code the file's own encoded
+         pictures show, from a frame within the limit of the clock, is set aside and counted: m6.misread_codes). Every
+         time code read first checks that the window under it is the measured player's (WindowFromPoint and its
+         owner process); a read of another window is set aside as not tested. A file reelport cannot play yet is
+         written down as "not played" with its message (VLC is still measured), not as a failure.
 Each command keeps the other's section of the JSON. Every process this script starts (players, FFmpeg) runs
 inside one job with a memory cap."""
 
@@ -109,6 +111,16 @@ AV1_CLIPS = {
                                "film-grain=10", "-pix_fmt", "yuv420p"],
 }
 AV1_SEGMENTS = ((0.0, 60), (1.1, 20))                  # 1.1 s: frame 33, mid-GOP
+# VP9 clips (stage 3; libvpx-vp9 through FFmpeg as a black box, testsrc2, 30 fps), made by
+# work/m6/clips/make-vp9-stage3.ps1 (two-pass encodes need two FFmpeg runs): hidden frames in superframes (8 and
+# 10 bits), odd sizes in Matroska and MP4, 4x2 tiles with backward adaptation and cyclic-refresh segmentation,
+# variance segmentation, error resilient frames, lossless, a live recording, a size change at a key frame
+VP9_CLIPS = ("vp9-2pass-360p.webm", "vp9-10-2pass-360p.webm", "vp9-10-641x361.mkv", "vp9-353x289.mp4",
+             "vp9-tools-720p.mp4", "vp9-aq1-360p.webm", "vp9-err-360p.webm", "vp9-lossless-176x144.webm",
+             "vp9-2pass-360p-live.mkv", "vp9-keyresize-360p.webm")
+VP9_SEGMENTS = ((0.0, 85), (1.1, 30))                  # 1.1 s: frame 33, mid-GOP
+VP9_SHORT = ((0.0, 30),)                               # the lossless clip: 30 frames
+RESIZED = ("vp9-keyresize-360p.webm",)                 # 640x360 for 45 frames, then 480x270
 GRAIN_CLIPS = ("av1-svt-grain-720p.mp4",)
 NO_GRAIN = ["-export_side_data", "film_grain"]         # FFmpeg's AV1 decoder then leaves the grain out
 
@@ -178,29 +190,66 @@ def m1_code_filter(w: int, h: int, fps: int) -> str:
 
 
 # ---- frames against FFmpeg ---------------------------------------------------------------------------------------
+def frame_bytes(w: int, h: int, deep: bool) -> int:
+    """Octets of a tightly packed NV12 or P010 picture (odd sizes: the last row and column have chroma)."""
+    return (w * h + 2 * ((w + 1) // 2) * ((h + 1) // 2)) * (2 if deep else 1)
+
+
+def frame_sizes(path: Path) -> list[tuple[int, int]]:
+    """Each frame's size in output order (ffprobe), for streams whose picture size changes."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height",
+                          "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True).stdout
+    return [tuple(int(x) for x in line.split(",")[:2]) for line in out.split()]
+
+
 def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0, ffargs: list[str] | None = None,
             noseek: bool = False) -> dict:
     """reelport's frames against FFmpeg's from `start`, byte for byte (NV12 for 8 bits, P010 for 10). noseek: FFmpeg
     decodes from frame 0 and the frames are picked by number (no seeking on FFmpeg's side). ffargs: FFmpeg input
-    options (NO_GRAIN)."""
+    options (NO_GRAIN). A stream whose picture size changes (RESIZED) is compared at each frame's own size (FFmpeg
+    with -noautoscale)."""
     import numpy as np
     w, h = v["width"], v["height"]
     num, _, den = v["fps"].partition("/")
     fps = float(num) / float(den or 1)
     deep = "10" in v["pix_fmt"]
-    size = w * h * 3 // 2 * (2 if deep else 1)
     first = round(start * fps)
-    where = ["-i", str(path), "-vf", f"select=gte(n\\,{first})", "-fps_mode", "passthrough"] if noseek else \
+    sizes = frame_sizes(path) if path.name in RESIZED else None
+
+    def size_at(i: int) -> tuple[int, int]:
+        return sizes[min(first + i, len(sizes) - 1)] if sizes else (w, h)
+    # (a stream whose size changes: FFmpeg rebuilds its filters at the change and select's frame count starts
+    # again, so its first frames are skipped here instead)
+    skip_here = first if noseek and sizes else 0
+    where = ["-i", str(path)] if skip_here else \
+        ["-i", str(path), "-vf", f"select=gte(n\\,{first})", "-fps_mode", "passthrough"] if noseek else \
         ["-ss", f"{start}", "-i", str(path)]
+    # 10 bits at an odd width: FFmpeg's conversion to p010le leaves the last chroma column 0 (its planar output
+    # has the samples): take yuv420p10le and interleave here
+    planar = deep and any(sw % 2 for sw, _ in (sizes or [(w, h)]))
+    pix = "yuv420p10le" if planar else "p010le" if deep else "nv12"
     ff = subprocess.Popen(["ffmpeg", "-v", "error", "-threads", "6", *(ffargs or []), *where,
-                           "-frames:v", str(count + 1), "-f", "rawvideo", "-pix_fmt", "p010le" if deep else "nv12", "-"],
+                           "-frames:v", str(count + 1 + skip_here), *(["-noautoscale"] if sizes else []),
+                           "-f", "rawvideo",
+                           "-pix_fmt", pix, "-"],
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     refs: list = []
+    for k in range(skip_here):
+        ff.stdout.read(frame_bytes(*sizes[min(k, len(sizes) - 1)], deep))
+
+    def to_p010(data: bytes, fw: int, fh: int):
+        px = np.frombuffer(data, "<u2")
+        c = ((fw + 1) // 2) * ((fh + 1) // 2)
+        uv = np.empty(2 * c, "<u2")
+        uv[0::2], uv[1::2] = px[fw * fh:fw * fh + c], px[fw * fh + c:]
+        return (np.concatenate([px[:fw * fh], uv]) << 6).astype("<u2").view(np.uint8)
 
     def ref(i: int):
         while len(refs) <= i:
-            data = ff.stdout.read(size)
-            refs.append(np.frombuffer(data, np.uint8) if len(data) == size else None)
+            fw, fh = size_at(len(refs))
+            n = frame_bytes(fw, fh, deep)
+            data = ff.stdout.read(n)
+            refs.append(None if len(data) != n else to_p010(data, fw, fh) if planar else np.frombuffer(data, np.uint8))
         return refs[i]
     out = {"file": path.name, "start_s": start, "frames_asked": count, "flags": flags, "max_diff": 0,
            "frames_compared": 0, "frames_differing": 0, "next_frame_min_diff": None, "timecode_mismatches": [],
@@ -213,7 +262,7 @@ def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0, 
 
     def each(ctx, i, pts, data, n, fw, fh):
         ours = np.ctypeslib.as_array(data, (n,))
-        if (fw, fh) != (w, h) or n != size:
+        if (fw, fh) != size_at(i) or n != frame_bytes(fw, fh, deep):
             out["size_mismatches"] += 1
             return 0
         r0, r1 = ref(i), ref(i + 1)
@@ -224,17 +273,17 @@ def compare(dll, path: Path, v: dict, start: float, count: int, flags: int = 0, 
             out["frames_compared"] += 1
             out["frames_differing"] += d > 0
             mean_sum[0] += float(diff.mean())
-        if r1 is not None:
+        if r1 is not None and r1.size == ours.size:
             d1 = int(np.abs(ours.astype(np.int32) - r1.astype(np.int32)).max())
             out["next_frame_min_diff"] = d1 if out["next_frame_min_diff"] is None else min(out["next_frame_min_diff"], d1)
         k = round((start + i / fps) * fps)
         if abs(pts - k / fps) > tol:
             out["pts_mismatches"].append([i, round(pts, 6)])
         luma = ours[1::2] if deep else ours        # P010: the high byte of each little-endian sample
-        code = m2.code_of(luma, w, h)
+        code = m2.code_of(luma, fw, fh)
         if code == (k // round(fps), k % round(fps)):
             out["timecode_checked"] += 1
-        elif r0 is not None and m2.code_of(r0[1::2] if deep else r0, w, h) == code:
+        elif r0 is not None and m2.code_of(r0[1::2] if deep else r0, fw, fh) == code:
             # FFmpeg's frame shows the same code: the encoder blurred it (or the clip has none)
             out["timecode_unreadable"] += 1
         else:
@@ -285,7 +334,8 @@ def frames(results: dict, only: str) -> None:
                            "NV12 or P010) against `ffmpeg -ss S -i FILE -frames:v N -pix_fmt nv12|p010le` byte for "
                            "byte; FFmpeg as a black box", "files": {}, "controls": [], "references": []}
     targets = ([(CORPUS / n, SEGMENTS) for n in videos()] + [(CLIPS / n, CLIP_SEGMENTS) for n in CLIP_ARGS]
-               + [(CLIPS / n, SEGMENTS) for n in REMUX] + [(CLIPS / n, AV1_SEGMENTS) for n in AV1_CLIPS])
+               + [(CLIPS / n, SEGMENTS) for n in REMUX] + [(CLIPS / n, AV1_SEGMENTS) for n in AV1_CLIPS]
+               + [(CLIPS / n, VP9_SHORT if "lossless" in n else VP9_SEGMENTS) for n in VP9_CLIPS])
     for path, segments in targets:
         if only and not any(o in path.name for o in only.split(",")):
             continue
@@ -295,7 +345,7 @@ def frames(results: dict, only: str) -> None:
         v = probe_video(path)
         entry: dict = {"video": v, "segments": []}
         # the segments with FFmpeg seeking, then the second one again with FFmpeg decoding from frame 0
-        for start, count, noseek in [(a, n, False) for a, n in segments] + [(*segments[1], True)]:
+        for start, count, noseek in [(a, n, False) for a, n in segments] + [(*segments[min(1, len(segments) - 1)], True)]:
             s = compare(dll, path, v, start, count, noseek=noseek)
             entry["segments"].append(s)
             print(f"  {path.name} from {start} s ({s['ffmpeg']}): {s['frames_compared']}/{count} compared, "
@@ -376,7 +426,8 @@ def frames(results: dict, only: str) -> None:
             f"{n['max_diff']}): the grain is there, so the comparison above can fail"))
     # the second adapter (Intel UHD 770 here): the start of each new-codec file played above
     sec["intel"] = {}
-    for path in [CORPUS / n for n in videos()] + [CLIPS / n for n in CLIP_ARGS] + [CLIPS / n for n in AV1_CLIPS]:
+    for path in ([CORPUS / n for n in videos()] + [CLIPS / n for n in CLIP_ARGS] + [CLIPS / n for n in AV1_CLIPS]
+                 + [CLIPS / n for n in VP9_CLIPS]):
         e = sec["files"].get(path.name, {})
         if e.get("status") not in ("pass", "FAIL") or path.name.startswith("h264"):
             continue
@@ -401,6 +452,27 @@ def frames(results: dict, only: str) -> None:
             f"WARP device (no video decoder): {s['frames_delivered']} frames, error {s.get('error')!r} (want a "
             "failure: the frames above came from the graphics card)"))
     results["frames"] = sec
+
+
+def misread_codes(path: Path, video: dict, seconds: float) -> dict:
+    """Time codes the file's own encoded pictures read as, other than their own (FFmpeg's frames, the first
+    `seconds`): code -> frame numbers. A lossy encode can blur a box of the code (av1-1080p30: frames 64, 72 and 74
+    read 4 frames early)."""
+    import numpy as np
+    w, h, fps = video["width"], video["height"], round(m2.fps_of(video))
+    ff = subprocess.Popen(["ffmpeg", "-v", "error", "-threads", "4", "-i", str(path), "-frames:v", str(int(seconds * fps)),
+                           "-f", "rawvideo", "-pix_fmt", "gray", "-"], stdout=subprocess.PIPE)
+    out: dict = {}
+    for k in range(int(seconds * fps)):
+        data = ff.stdout.read(w * h)
+        if len(data) < w * h:
+            break
+        code = m2.code_of(np.frombuffer(data, np.uint8), w, h)
+        if code != (k // fps, k % fps):
+            out.setdefault(code, []).append(k)
+    ff.stdout.close()
+    ff.wait()
+    return out
 
 
 # ---- run -----------------------------------------------------------------------------------------------------------
@@ -431,6 +503,8 @@ def run_controls(psutil) -> list[dict]:
     out.append(measure.control("no_hardware_decoder_hevc_fails_reelport", not hevc.get("picture"), f"WARP device gave {hevc}"))
     av1 = warp_probe("av1-1080p30.mp4")
     out.append(measure.control("no_hardware_decoder_av1_fails_reelport", not av1.get("picture"), f"WARP device gave {av1}"))
+    vp9 = warp_probe("vp9-1080p30.webm")
+    out.append(measure.control("no_hardware_decoder_vp9_fails_reelport", not vp9.get("picture"), f"WARP device gave {vp9}"))
     out += owner_controls()
     return out
 
@@ -583,7 +657,7 @@ def run(results: dict, args, psutil) -> None:
                           f"{s.get('error', '')}", flush=True)
                 measure.save(results, args.out)
             if "clock" not in skip and "reelport" in who and not name.startswith("h264"):
-                c = m2.clock_check(path, video, 20)
+                c = m2.clock_check(path, video, 20, misread_codes(path, video, 23.0))
                 entry["reelport"]["clock"] = c
                 print(f"  reelport clock: median {c.get('median_diff_ms')} ms, worst {c.get('max_abs_diff_ms')} ms "
                       f"{c.get('error', '')}", flush=True)
@@ -627,7 +701,7 @@ def main() -> None:
     cap_memory(MEMORY_CAP_GB)
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     results = json.loads(args.out.read_text("utf-8")) if args.out.is_file() else {}
-    results.update({"scorecard": "M6 stage 2: Matroska and the other codecs on the graphics card (AV1 added)",
+    results.update({"scorecard": "M6 stage 3: Matroska and the other codecs on the graphics card (VP9 added)",
                     "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                     "machine": measure.machine()})
     wall0 = time.perf_counter()
