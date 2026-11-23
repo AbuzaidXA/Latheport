@@ -1,6 +1,6 @@
 {
  "what": "M6 stage 8 (8b): playback speed with the pitch kept and the equalizer, reelport against VLC 3.0.24",
- "date": "2026-11-23T03:10:55-05:00",
+ "date": "2026-11-23T06:03:13-05:00",
  "vlc": "3.0.24",
  "rate": 48000,
  "speed": {
@@ -58,7 +58,7 @@
     "player": "reelport",
     "judged": true,
     "cents_440": 0.0,
-    "cents_1000": 0.0,
+    "cents_1000": -0.0,
     "pass": true
    },
    {
@@ -74,7 +74,7 @@
     "player": "reelport",
     "judged": false,
     "cents_440": -0.0,
-    "cents_1000": -0.0,
+    "cents_1000": 0.0,
     "pass": true
    },
    {
@@ -193,7 +193,7 @@
     "reelport": [
      0.0,
      -0.0,
-     -0.0
+     0.0
     ],
     "vlc": [
      8.73,
@@ -250,7 +250,7 @@
     "judged": true,
     "reelport": [
      0.0,
-     -0.0,
+     0.0,
      -0.0,
      -0.0,
      0.0
@@ -380,7 +380,7 @@
     "judged": true,
     "reelport": [
      -0.0,
-     0.0,
+     -0.0,
      0.0
     ],
     "vlc": [
@@ -441,7 +441,7 @@
      -0.0,
      -0.0,
      0.0,
-     0.0
+     -0.0
     ],
     "vlc": [
      -15.01,
@@ -475,7 +475,7 @@
     "reelport": [
      -0.0,
      -0.0,
-     0.0
+     -0.0
     ],
     "vlc": [
      5.71,
@@ -531,8 +531,8 @@
     ],
     "judged": false,
     "reelport": [
-     0.01,
-     -0.01,
+     0.0,
+     -0.0,
      -0.0,
      -0.0,
      -0.0
@@ -551,7 +551,7 @@
      2400.01,
      2400.0
     ],
-    "reelport_worst": 0.01,
+    "reelport_worst": 0.0,
     "vlc_worst": 9.8,
     "pass": true,
     "resample_fails": true,
@@ -655,8 +655,8 @@
     "speed": 0.25,
     "player": "reelport",
     "judged": false,
-    "ratio_x_speed": 1.000014,
-    "error_pct": 0.0014,
+    "ratio_x_speed": 1.000001,
+    "error_pct": 0.0001,
     "pass": true
    },
    {
@@ -671,8 +671,8 @@
     "speed": 0.5,
     "player": "reelport",
     "judged": true,
-    "ratio_x_speed": 0.999967,
-    "error_pct": -0.0033,
+    "ratio_x_speed": 1.000028,
+    "error_pct": 0.0028,
     "pass": true
    },
    {
@@ -687,8 +687,8 @@
     "speed": 1.5,
     "player": "reelport",
     "judged": true,
-    "ratio_x_speed": 0.999913,
-    "error_pct": -0.0087,
+    "ratio_x_speed": 1.0001,
+    "error_pct": 0.01,
     "pass": true
    },
    {
@@ -703,8 +703,8 @@
     "speed": 2.0,
     "player": "reelport",
     "judged": true,
-    "ratio_x_speed": 1.000029,
-    "error_pct": 0.0029,
+    "ratio_x_speed": 0.999863,
+    "error_pct": -0.0137,
     "pass": true
    },
    {
@@ -719,8 +719,8 @@
     "speed": 4.0,
     "player": "reelport",
     "judged": false,
-    "ratio_x_speed": 1.000259,
-    "error_pct": 0.0259,
+    "ratio_x_speed": 0.999792,
+    "error_pct": -0.0208,
     "pass": true
    },
    {
@@ -741,13 +741,14 @@
     "found": 22,
     "doubled": 0,
     "missing": 0,
-    "offset_ms": 0.04,
+    "offset_ms": 0.1,
     "smear_ms_median": -0.0,
     "smear_ms_p95": -0.0,
     "sync_to_clock": {
      "clicks": 22,
-     "median_ms": -14.33,
-     "worst_ms": -24.54
+     "median_ms": 0.1,
+     "worst_ms": -0.52,
+     "pass": true
     },
     "pass": true
    },
@@ -771,13 +772,14 @@
     "found": 22,
     "doubled": 0,
     "missing": 0,
-    "offset_ms": 0.09,
+    "offset_ms": -0.02,
     "smear_ms_median": -0.0,
     "smear_ms_p95": -0.0,
     "sync_to_clock": {
      "clicks": 22,
-     "median_ms": 0.02,
-     "worst_ms": -3.98
+     "median_ms": -0.02,
+     "worst_ms": -0.5,
+     "pass": true
     },
     "pass": true
    },
@@ -801,13 +803,14 @@
     "found": 22,
     "doubled": 0,
     "missing": 0,
-    "offset_ms": -0.11,
+    "offset_ms": -0.04,
     "smear_ms_median": -0.0,
     "smear_ms_p95": -0.0,
     "sync_to_clock": {
      "clicks": 22,
-     "median_ms": -0.11,
-     "worst_ms": 0.6
+     "median_ms": -0.04,
+     "worst_ms": -0.54,
+     "pass": true
     },
     "pass": true
    },
@@ -831,13 +834,14 @@
     "found": 22,
     "doubled": 0,
     "missing": 0,
-    "offset_ms": -0.12,
+    "offset_ms": 0.15,
     "smear_ms_median": -0.0,
     "smear_ms_p95": -0.0,
     "sync_to_clock": {
      "clicks": 22,
-     "median_ms": -0.12,
-     "worst_ms": 0.62
+     "median_ms": 0.15,
+     "worst_ms": 0.58,
+     "pass": true
     },
     "pass": true
    },
@@ -861,13 +865,14 @@
     "found": 22,
     "doubled": 0,
     "missing": 0,
-    "offset_ms": -0.04,
+    "offset_ms": -0.18,
     "smear_ms_median": -0.0,
     "smear_ms_p95": -0.0,
     "sync_to_clock": {
      "clicks": 22,
-     "median_ms": -0.04,
-     "worst_ms": 0.56
+     "median_ms": -0.18,
+     "worst_ms": 0.6,
+     "pass": true
     },
     "pass": true
    },
@@ -959,23 +964,29 @@
   "changes": {
    "reelport": {
     "gaps": 0,
-    "hf_peak_db": -73.1,
+    "hf_peak_db": -127.7,
     "pass": true
    },
    "restart_control": {
     "gaps": 0,
-    "hf_peak_db": -5.8,
+    "hf_peak_db": -6.1,
     "fails": true
    },
    "vlc": "not tested (VLC's command line sets one rate per run)"
   },
   "controls": {
    "0.25": {
+    "old_clock_sync": {
+     "clicks": 22,
+     "median_ms": -14.08,
+     "worst_ms": -25.02,
+     "fails": true
+    },
     "resample_cents_440": -2400.0,
     "resample_fails_pitch": true,
     "resample_lsd_db": 13.587,
     "resample_scores_worse": true,
-    "wrong_ratio_error_pct": -0.9907,
+    "wrong_ratio_error_pct": -0.9899,
     "wrong_ratio_fails": true,
     "no_transient_rule": {
      "expected": 22,
@@ -988,11 +999,17 @@
     }
    },
    "0.5": {
+    "old_clock_sync": {
+     "clicks": 22,
+     "median_ms": -0.08,
+     "worst_ms": -3.71,
+     "fails": false
+    },
     "resample_cents_440": -1200.0,
     "resample_fails_pitch": true,
     "resample_lsd_db": 10.473,
     "resample_scores_worse": true,
-    "wrong_ratio_error_pct": -0.9853,
+    "wrong_ratio_error_pct": -0.9899,
     "wrong_ratio_fails": true,
     "no_transient_rule": {
      "expected": 22,
@@ -1005,11 +1022,17 @@
     }
    },
    "1.5": {
+    "old_clock_sync": {
+     "clicks": 22,
+     "median_ms": -0.04,
+     "worst_ms": -0.54,
+     "fails": false
+    },
     "resample_cents_440": 701.96,
     "resample_fails_pitch": true,
     "resample_lsd_db": 12.046,
     "resample_scores_worse": true,
-    "wrong_ratio_error_pct": -0.9972,
+    "wrong_ratio_error_pct": -0.9814,
     "wrong_ratio_fails": true,
     "no_transient_rule": {
      "expected": 22,
@@ -1022,11 +1045,17 @@
     }
    },
    "2.0": {
+    "old_clock_sync": {
+     "clicks": 22,
+     "median_ms": 0.15,
+     "worst_ms": 0.58,
+     "fails": false
+    },
     "resample_cents_440": 1200.0,
     "resample_fails_pitch": true,
     "resample_lsd_db": 13.448,
     "resample_scores_worse": true,
-    "wrong_ratio_error_pct": -0.995,
+    "wrong_ratio_error_pct": -0.9962,
     "wrong_ratio_fails": true,
     "no_transient_rule": {
      "expected": 22,
@@ -1039,6 +1068,12 @@
     }
    },
    "4.0": {
+    "old_clock_sync": {
+     "clicks": 22,
+     "median_ms": -0.18,
+     "worst_ms": 0.6,
+     "fails": false
+    },
     "resample_cents_440": 2400.0,
     "resample_fails_pitch": true,
     "resample_lsd_db": 19.493,
@@ -1057,11 +1092,11 @@
    }
   },
   "reelport_x_real_time": {
-   "0.25": 131.5,
-   "0.5": 132.2,
-   "1.5": 129.0,
-   "2.0": 131.8,
-   "4.0": 118.7
+   "0.25": 130.9,
+   "0.5": 113.5,
+   "1.5": 123.4,
+   "2.0": 118.1,
+   "4.0": 94.7
   }
  },
  "eq": {
@@ -2895,46 +2930,45 @@
    }
   }
  },
- "minutes": 12.3,
  "cpu_offline": {
   "copy 1x": {
-   "x_real_time_median": 2939.5,
+   "x_real_time_median": 2619.7,
    "runs": [
-    2967.4,
-    2939.5,
-    2897.3
+    2619.7,
+    2749.3,
+    2535.7
    ]
   },
   "stretch 2x": {
-   "x_real_time_median": 127.2,
+   "x_real_time_median": 125.2,
    "runs": [
-    128.3,
-    127.2,
-    126.1
+    123.8,
+    125.3,
+    125.2
    ]
   },
   "stretch 0.5x": {
-   "x_real_time_median": 131.2,
+   "x_real_time_median": 130.5,
    "runs": [
-    133.6,
-    131.2,
-    131.1
+    130.5,
+    129.6,
+    133.0
    ]
   },
   "eq rock": {
-   "x_real_time_median": 618.7,
+   "x_real_time_median": 616.2,
    "runs": [
-    599.9,
-    618.7,
-    620.1
+    604.1,
+    627.8,
+    616.2
    ]
   },
   "stretch 2x + eq rock": {
-   "x_real_time_median": 108.3,
+   "x_real_time_median": 108.8,
    "runs": [
-    106.9,
-    108.3,
-    108.5
+    108.8,
+    110.2,
+    108.2
    ]
   }
  },
@@ -2948,20 +2982,20 @@
     "file": "sound-flac.flac",
     "speed": 1.0,
     "eq": "off",
-    "reelport_cpu_pct": 0.15,
-    "vlc_cpu_pct": 2.37,
+    "reelport_cpu_pct": 0.435,
+    "vlc_cpu_pct": 6.779999999999999,
     "runs": {
      "reelport": [
-      0.15,
-      0.15,
-      0.15,
-      0.15
+      0.43,
+      0.42,
+      0.44,
+      0.45
      ],
      "vlc": [
-      2.36,
-      2.39,
-      2.32,
-      2.38
+      6.9,
+      6.77,
+      6.73,
+      6.79
      ]
     },
     "reelport_frames": [
@@ -2971,7 +3005,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.948,
+      "position": 10.9535,
       "speed": 1
      },
      {
@@ -2980,7 +3014,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.9501,
+      "position": 10.5919,
       "speed": 1
      },
      {
@@ -2989,7 +3023,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.9507,
+      "position": 9.3727,
       "speed": 1
      },
      {
@@ -2998,7 +3032,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.9515,
+      "position": 10.6361,
       "speed": 1
      }
     ],
@@ -3008,20 +3042,20 @@
     "file": "sound-flac.flac",
     "speed": 2.0,
     "eq": "off",
-    "reelport_cpu_pct": 0.835,
-    "vlc_cpu_pct": 3.72,
+    "reelport_cpu_pct": 2.395,
+    "vlc_cpu_pct": 10.85,
     "runs": {
      "reelport": [
-      0.83,
-      0.85,
-      0.84,
-      0.82
+      2.41,
+      2.41,
+      2.38,
+      2.16
      ],
      "vlc": [
-      3.7,
-      3.72,
-      3.86,
-      3.72
+      11.1,
+      10.91,
+      10.53,
+      10.79
      ]
     },
     "reelport_frames": [
@@ -3031,7 +3065,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.8463,
+      "position": 21.49,
       "speed": 2
      },
      {
@@ -3040,7 +3074,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.8413,
+      "position": 21.7638,
       "speed": 2
      },
      {
@@ -3049,7 +3083,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.848,
+      "position": 21.7467,
       "speed": 2
      },
      {
@@ -3058,7 +3092,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.8397,
+      "position": 16.4657,
       "speed": 2
      }
     ],
@@ -3068,20 +3102,20 @@
     "file": "sound-flac.flac",
     "speed": 1.0,
     "eq": "rock",
-    "reelport_cpu_pct": 0.275,
-    "vlc_cpu_pct": 2.375,
+    "reelport_cpu_pct": 0.785,
+    "vlc_cpu_pct": 6.865,
     "runs": {
      "reelport": [
-      0.27,
-      0.27,
-      0.28,
-      0.29
+      0.8,
+      0.77,
+      0.76,
+      1.39
      ],
      "vlc": [
-      2.43,
-      2.48,
-      2.32,
-      2.32
+      6.73,
+      7.06,
+      6.83,
+      6.9
      ]
     },
     "reelport_frames": [
@@ -3091,7 +3125,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.9597,
+      "position": 10.79,
       "speed": 1
      },
      {
@@ -3100,7 +3134,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.9605,
+      "position": 10.8153,
       "speed": 1
      },
      {
@@ -3109,7 +3143,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.8612,
+      "position": 10.912,
       "speed": 1
      },
      {
@@ -3118,7 +3152,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 10.865,
+      "position": 10.791,
       "speed": 1
      }
     ],
@@ -3128,20 +3162,20 @@
     "file": "sound-flac.flac",
     "speed": 2.0,
     "eq": "rock",
-    "reelport_cpu_pct": 0.955,
-    "vlc_cpu_pct": 3.7,
+    "reelport_cpu_pct": 3.345,
+    "vlc_cpu_pct": 10.605,
     "runs": {
      "reelport": [
-      0.94,
-      0.96,
-      0.95,
-      0.96
+      3.2,
+      3.49,
+      4.48,
+      2.77
      ],
      "vlc": [
-      3.78,
-      3.72,
-      3.68,
-      3.64
+      10.09,
+      10.58,
+      12.26,
+      10.63
      ]
     },
     "reelport_frames": [
@@ -3151,7 +3185,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.6763,
+      "position": 21.8775,
       "speed": 2
      },
      {
@@ -3160,7 +3194,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.8736,
+      "position": 21.8696,
       "speed": 2
      },
      {
@@ -3169,7 +3203,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.8822,
+      "position": 21.8655,
       "speed": 2
      },
      {
@@ -3178,7 +3212,7 @@
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.8777,
+      "position": 21.873,
       "speed": 2
      }
     ],
@@ -3188,57 +3222,57 @@
     "file": "h264-1080p30.mp4",
     "speed": 2.0,
     "eq": "off",
-    "reelport_cpu_pct": 3.895,
-    "vlc_cpu_pct": 9.065000000000001,
+    "reelport_cpu_pct": 12.625,
+    "vlc_cpu_pct": 26.715,
     "runs": {
      "reelport": [
-      3.93,
-      3.86,
-      3.85,
-      3.94
+      18.56,
+      12.44,
+      12.57,
+      12.68
      ],
      "vlc": [
-      9.22,
-      9.06,
-      8.64,
-      9.07
+      26.91,
+      32.33,
+      25.42,
+      26.52
      ]
     },
     "reelport_frames": [
      {
       "shown": 642,
-      "dropped": 1,
+      "dropped": 0,
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.4102,
+      "position": 21.3845,
       "speed": 2
      },
      {
-      "shown": 642,
-      "dropped": 1,
+      "shown": 644,
+      "dropped": 0,
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.4159,
+      "position": 21.4362,
       "speed": 2
      },
      {
-      "shown": 642,
-      "dropped": 1,
+      "shown": 643,
+      "dropped": 0,
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.4095,
+      "position": 21.4201,
       "speed": 2
      },
      {
-      "shown": 641,
-      "dropped": 1,
+      "shown": 643,
+      "dropped": 0,
       "late": 0,
       "held": 0,
       "skipped": 0,
-      "position": 21.3679,
+      "position": 21.3986,
       "speed": 2
      }
     ],
@@ -3246,14 +3280,5 @@
    }
   ]
  },
- "runs": {
-  "speed, eq": {
-   "date": "2026-11-23T03:10:55-05:00",
-   "minutes": 4.7
-  },
-  "cpu, live": {
-   "date": "2026-11-23T03:16:04-05:00",
-   "minutes": 7.6
-  }
- }
+ "minutes": 13.0
 }

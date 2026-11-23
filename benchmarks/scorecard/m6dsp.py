@@ -452,6 +452,9 @@ def speed_part(sig: dict[str, Path], pool) -> dict:
         job(("sine440", s, "resample"), reelport, sig["sine440"], d / f"rs-sine440-{s}.wav", "--resample-control", str(s))
         job(("chord", s, "resample"), reelport, sig["chord"], d / f"rs-chord-{s}.wav", "--resample-control", str(s))
         job(("clicks", s, "no-transients"), reelport, sig["clicks"], d / f"rp-clicks-{s}-not.wav", "--speed", str(s), "--no-transients")
+        # the stage 8b clock accounting (drift caught up by at most 0.9 of a hop at onsets): the sync mark must fail at 0.25x
+        job(("clicks", s, "old-clock"), reelport, sig["clicks"], d / f"rp-clicks-{s}-oldclock.wav", "--speed", str(s), "--old-clock",
+            "--timeline", str(d / f"rp-clicks-{s}-oldclock.csv"))
         for name in MIXES:
             key = "mix " + name
             job((key, s, "reelport"), reelport, sig[key], d / f"rp-mix-{name}-{s}.wav", "--speed", str(s))
@@ -496,7 +499,10 @@ def speed_part(sig: dict[str, Path], pool) -> dict:
             info, p = results[("clicks", s, who)]
             cs = click_stats(read_wav(p), [t / s for t in cl_at], x_width) if "error" not in info else {}
             if who == "reelport" and "error" not in info:
-                cs["sync_to_clock"] = sync_stats(read_wav(p), read_timeline(p.with_suffix(".csv")), cl_at)
+                sc = sync_stats(read_wav(p), read_timeline(p.with_suffix(".csv")), cl_at)
+                # stage 9a mark: what is heard within 2 ms (median) and 5 ms (worst) of what the clock reads, every speed
+                sc["pass"] = sc["median_ms"] is not None and abs(sc["median_ms"]) <= 2.0 and abs(sc["worst_ms"]) <= 5.0
+                cs["sync_to_clock"] = sc
             out["clicks"].append({"speed": s, "player": who, "judged": judged, **cs})
             info, p = results[("chord", s, who)]
             ref = chord(6.0 / s)
@@ -541,7 +547,10 @@ def speed_part(sig: dict[str, Path], pool) -> dict:
         rq = lsd(read_wav(p), chord(6.0 / s))
         info, p = results[("clicks", s, "no-transients")]
         nt = click_stats(read_wav(p), [t / s for t in cl_at], x_width)
-        out["controls"][str(s)] = {
+        info, p = results[("clicks", s, "old-clock")]
+        oc = sync_stats(read_wav(p), read_timeline(p.with_suffix(".csv")), cl_at) if "error" not in info else {}
+        oc["fails"] = oc.get("median_ms") is None or abs(oc["median_ms"]) > 2.0 or abs(oc["worst_ms"]) > 5.0
+        out["controls"][str(s)] = {"old_clock_sync": oc,
             "resample_cents_440": round(float(c440), 2), "resample_fails_pitch": abs(c440) > 1.0,
             "resample_lsd_db": round(rq, 3), "resample_scores_worse": rq > next(r["lsd_db"] or 0 for r in out["quality"] if r["speed"] == s and r["player"] == "reelport"),
             "wrong_ratio_error_pct": round((wr - 1) * 100, 4) if wr else None, "wrong_ratio_fails": wr is None or abs(wr - 1) > 0.001,
