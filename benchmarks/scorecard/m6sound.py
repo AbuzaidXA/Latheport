@@ -11,6 +11,9 @@ default device: nothing about the device or its format is changed).
                                          (M6 stage 6: AAC in M4A and ADTS at 160 kbit/s, MP3 CBR 192 kbit/s
                                          and VBR -q 2, 44.1 kHz; reelport decodes them with Windows Media
                                          Foundation's decoders)
+    python benchmarks/scorecard/m6sound.py --files ac3dts --out benchmarks/scorecard/results/m6-ac3dts.json
+                                         (M6 stage 7: 5.1 at 48 kHz: AC-3 448 kbit/s raw and in Matroska,
+                                         E-AC-3 448 kbit/s in MP4, DTS 1536 kbit/s raw; reelport's own decoders)
 
 Per file, players taking turns (VLC, reelport, VLC, reelport, ...):
   start    double-click to sound: from starting the player with the file to the first sample above -60 dBFS
@@ -49,8 +52,10 @@ LOOPBACK = ROOT.parent / "reelport" / "target" / "release" / "examples" / "loopb
 FILES = ("sound44-flac.flac", "sound44-vorbis.ogg", "sound44-wav.wav")
 OPUS_FILES = ("sound48-opus.opus", "sound48-opus.webm")
 AACMP3_FILES = ("sound44-aac.m4a", "sound44-cbr.mp3", "sound44-vbr.mp3", "sound44-aac.aac")
+AC3DTS_FILES = ("sound48-ac3.ac3", "sound48-ac3.mkv", "sound48-eac3.mp4", "sound48-dts.dts")
 STAGES = {"opus": (OPUS_FILES, 5, "M6 stage 5: Opus in Ogg and WebM against VLC"),
           "aacmp3": (AACMP3_FILES, 6, "M6 stage 6: AAC (M4A, ADTS) and MP3 (CBR, VBR) against VLC"),
+          "ac3dts": (AC3DTS_FILES, 7, "M6 stage 7: AC-3 (raw, Matroska), E-AC-3 in MP4 and DTS against VLC"),
           "": (FILES, 4, "M6 stage 4: sound files (FLAC, Vorbis in Ogg, WAV) against VLC")}
 OUT = ROOT / "benchmarks" / "scorecard" / "results" / "m6-sound.json"
 SEEK_TARGETS = (22, 25, 27, 23)          # whole seconds in the tone part after the silence
@@ -237,7 +242,7 @@ def main() -> None:
     ap.add_argument("--skip", default="", help="controls")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--table", action="store_true", help="only rebuild the table of the saved results")
-    ap.add_argument("--files", default="", choices=sorted(STAGES), help="'opus' (M6 stage 5) or 'aacmp3' (stage 6), "
+    ap.add_argument("--files", default="", choices=sorted(STAGES), help="'opus' (M6 stage 5), 'aacmp3' (stage 6) or 'ac3dts' (stage 7), "
                     "else stage 4's files")
     args = ap.parse_args()
     if args.table:
