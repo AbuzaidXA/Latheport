@@ -1,6 +1,7 @@
-"""M6 stage 8: playback speed with the pitch kept and the equalizer, reelport against VLC 3.0.24.
+"""M6 stage 8 (and 8b): playback speed with the pitch kept and the equalizer, reelport against VLC 3.0.24.
 
     python benchmarks/scorecard/m6dsp.py [--only speed,eq,cpu,live] [--out benchmarks/scorecard/results/m6-speed-eq.json]
+        [--work DIR]
 
 reelport runs its own sound pipeline offline (examples/dsp.exe: the decoder, mixer, resampler, stretcher,
 equalizer, volume and limiter code the sound thread runs, taken in 10 ms pieces); VLC is a black box driven
@@ -11,6 +12,10 @@ silently (live: reelport through its Python package at volume 0.001, VLC's Qt pl
 
 Speed (judged at 0.5x, 1.5x and 2x; 0.25x and 4x reported):
   pitch      440 Hz and 1 kHz sines, frequency by phase regression over the middle half: within 1 cent
+  mix pitch  mixes of equal sines (220+1000+3000 Hz; 110+2000 Hz; 131/165/196/262/330 Hz), each tone's frequency by
+             a Hann FFT peak with parabolic refinement over the middle half: reelport's worst tone no more than VLC's
+             worst tone + 1 cent
+  end        the output's length (frames written) against round(input frames / speed): within 1 frame
   length     two 2 kHz marker bursts 10 s apart: their distance in the output over the input's, within 0.1 % of 1/speed
   clicks     2-sample clicks every 250 ms over -60 dBFS noise: each found once (none doubled or missing) and the
              onset smear (energy envelope above -20 dB of its peak, 0.25 ms smoothing, minus the input's) median
@@ -25,9 +30,11 @@ Equalizer:
   clipping   pink noise peaking at -1 dBFS and a 0 dBFS sweep through boosting presets with preamp 0: no sample
              above full scale
   changes    preset switches and on/off on a 440 Hz sine: energy above 3 kHz at most -60 dB below the tone
-Controls that must fail: plain resampling (pitch, quality), the stretcher at speed x 1.01 (length), the onset
-rule off (clicks, reported), a stretcher restarted on each speed change (changes), one band 1 dB wrong (response),
-the limiter off (clipping), an instant equalizer switch with its state reset (changes).
+Controls that must fail: plain resampling (pitch, mix pitch, quality; it must also read 1200 log2(speed) cents on
+every tone of the mixes, so the measure works), the stretcher at speed x 1.01 (or / 1.01 at 4x, the top speed; length), the onset rule off
+(clicks, reported), a stretcher restarted on each speed change (changes), one band 1 dB wrong (response), the
+limiter off (clipping), an instant equalizer switch with its state reset (changes). The end line's control (whole
+hops to the end, as stage 8 did) is a unit test in reelport (stretch.rs).
 About 20 minutes (VLC's afile output runs close to real time).
 """
 
@@ -52,6 +59,7 @@ import players
 
 ROOT = players.ROOT
 WORK = ROOT / "work" / "m6" / "stage8" / "dsp"
+MIXES = {"220+1000+3000": (220.0, 1000.0, 3000.0), "110+2000": (110.0, 2000.0), "chord": (131.0, 165.0, 196.0, 262.0, 330.0)}
 DSP = ROOT.parent / "reelport" / "target" / "release" / "examples" / "dsp.exe"
 OUT = ROOT / "benchmarks" / "scorecard" / "results" / "m6-speed-eq.json"
 RATE = 48000
@@ -158,6 +166,8 @@ def signals() -> dict[str, Path]:
            "clicks": write_wav(WORK / "clicks.wav", cl),
            "chord": write_wav(WORK / "chord.wav", chord(6.0)),
            "sine440long": write_wav(WORK / "sine440-4s.wav", tone(440, 4))}
+    for name, fs in MIXES.items():
+        out["mix " + name] = write_wav(WORK / f"mix-{name}.wav", sum(tone(f, 8, 0.6 / len(fs)) for f in fs))
     return out
 
 
@@ -198,6 +208,23 @@ def frequency(x: np.ndarray) -> float:
 
 def cents(f: float, f0: float) -> float:
     return 1200 * np.log2(f / f0)
+
+
+def peak_hz(x: np.ndarray, near: float) -> float:
+    """The frequency of the spectral peak within 4 % of `near`: Hann window, parabolic refinement on log magnitude."""
+    X = np.abs(np.fft.rfft(x * np.hanning(len(x)))) + 1e-30
+    hz = np.fft.rfftfreq(len(x), 1 / RATE)
+    band = np.where(np.abs(hz - near) < near * 0.04)[0]
+    k = band[np.argmax(X[band])]
+    a, b, c = np.log(X[k - 1:k + 2])
+    return float(hz[k] + 0.5 * (a - c) / (a - 2 * b + c) * (hz[1] - hz[0]))
+
+
+def mix_cents(y: np.ndarray, fs: tuple[float, ...], k: float = 1.0) -> list[float]:
+    """Each tone's pitch (cents from its frequency in the input) over the middle half; `k`: where to look (the
+    resampling control moves every tone by k)."""
+    mid = y[len(y) // 4: 3 * len(y) // 4]
+    return [float(cents(peak_hz(mid, f * k), f)) for f in fs]
 
 
 def envelope(x: np.ndarray, ms: float = 0.25) -> np.ndarray:
@@ -408,7 +435,7 @@ def align(y: np.ndarray, x: np.ndarray) -> int:
 
 # ---- the parts -------------------------------------------------------------------------------------------------
 def speed_part(sig: dict[str, Path], pool) -> dict:
-    out: dict = {"pitch": [], "length": [], "clicks": [], "quality": [], "changes": {}, "controls": {}}
+    out: dict = {"pitch": [], "mix_pitch": [], "end": [], "length": [], "clicks": [], "quality": [], "changes": {}, "controls": {}}
     jobs = []
     d = WORK / "speed"
     d.mkdir(exist_ok=True)
@@ -420,10 +447,16 @@ def speed_part(sig: dict[str, Path], pool) -> dict:
         for key in ("sine440", "sine1000", "marks", "clicks", "chord"):
             job((key, s, "reelport"), reelport, sig[key], d / f"rp-{key}-{s}.wav", "--speed", str(s), "--timeline", str(d / f"rp-{key}-{s}.csv"))
             job((key, s, "vlc"), vlc, sig[key], d / f"vlc-{key}-{s}.wav", f"--rate={s}")
-        job(("marks", s, "wrong-ratio"), reelport, sig["marks"], d / f"rp-marks-{s}-x1.01.wav", "--speed", str(round(s * 1.01, 6)))
+        # 1% off the speed asked for; at the top speed 1% under it, since 4.04 is held to 4 and would not be wrong
+        job(("marks", s, "wrong-ratio"), reelport, sig["marks"], d / f"rp-marks-{s}-x1.01.wav", "--speed", str(round(s * 1.01 if s * 1.01 <= 4 else s / 1.01, 6)))
         job(("sine440", s, "resample"), reelport, sig["sine440"], d / f"rs-sine440-{s}.wav", "--resample-control", str(s))
         job(("chord", s, "resample"), reelport, sig["chord"], d / f"rs-chord-{s}.wav", "--resample-control", str(s))
         job(("clicks", s, "no-transients"), reelport, sig["clicks"], d / f"rp-clicks-{s}-not.wav", "--speed", str(s), "--no-transients")
+        for name in MIXES:
+            key = "mix " + name
+            job((key, s, "reelport"), reelport, sig[key], d / f"rp-mix-{name}-{s}.wav", "--speed", str(s))
+            job((key, s, "vlc"), vlc, sig[key], d / f"vlc-mix-{name}-{s}.wav", f"--rate={s}")
+            job((key, s, "resample"), reelport, sig[key], d / f"rs-mix-{name}-{s}.wav", "--resample-control", str(s))
     ch = "0.5:1.5,1.0:0.75,1.5:2,2.0:1,2.5:0.5,3.0:4"
     job(("changes", 0, "reelport"), reelport, sig["sine440"], d / "rp-changes.wav", "--changes", ch)
     job(("changes", 0, "restart"), reelport, sig["sine440"], d / "rp-changes-restart.wav", "--changes", ch, "--restart-control")
@@ -448,6 +481,12 @@ def speed_part(sig: dict[str, Path], pool) -> dict:
                 row[f"cents_{int(f0)}"] = round(cents(frequency(read_wav(p)), f0), 3)
             row["pass"] = all(row.get(k) is not None and abs(row[k]) <= 1.0 for k in ("cents_440", "cents_1000"))
             out["pitch"].append(row)
+            info, p = results[("sine440", s, who)]
+            if "error" not in info:
+                got = len(read_wav(p))
+                want = round(8 * RATE / s)
+                out["end"].append({"speed": s, "player": who, "judged": who == "reelport", "frames": got, "expected": want,
+                                   "off": got - want, "pass": abs(got - want) <= 1 if who == "reelport" else None})
             info, p = results[("marks", s, who)]
             ratio = marker_ratio(read_wav(p), in_marks, s) if "error" not in info else None
             out["length"].append({"speed": s, "player": who, "judged": judged,
@@ -467,6 +506,26 @@ def speed_part(sig: dict[str, Path], pool) -> dict:
             if who == "reelport":
                 info, _ = results[("marks", s, who)]
                 out.setdefault("reelport_x_real_time", {})[str(s)] = info.get("x_real_time")
+        # pitch of every tone in a mix: judged against VLC's worst tone
+        for name, fs in MIXES.items():
+            key = "mix " + name
+            row = {"speed": s, "mix": name, "tones_hz": list(fs), "judged": judged}
+            for who in ("reelport", "vlc"):
+                info, p = results[(key, s, who)]
+                row[who] = None if "error" in info else [round(c, 2) for c in mix_cents(read_wav(p), fs)]
+            info, p = results[(key, s, "resample")]
+            rs = mix_cents(read_wav(p), fs, s)
+            row["resample_control"] = [round(c, 2) for c in rs]
+            if row["reelport"] is not None and row["vlc"] is not None:
+                rw, vw = max(map(abs, row["reelport"])), max(map(abs, row["vlc"]))
+                row["reelport_worst"], row["vlc_worst"] = rw, vw
+                row["pass"] = rw <= vw + 1.0
+                # the control as a player: its worst tone against VLC's must fail; and it reads the shift it made
+                row["resample_fails"] = max(abs(c) for c in rs) > vw + 1.0
+                row["resample_reads_its_shift"] = all(abs(c - 1200 * np.log2(s)) <= 0.5 for c in rs)
+            else:
+                row["pass"] = False
+            out["mix_pitch"].append(row)
         # clicks: judged against the marks and VLC
         rp = next(r for r in out["clicks"] if r["speed"] == s and r["player"] == "reelport")
         vl = next(r for r in out["clicks"] if r["speed"] == s and r["player"] == "vlc")
@@ -697,11 +756,13 @@ def main() -> None:
     ap.add_argument("--only", default="speed,eq,cpu,live")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--work", type=Path, default=WORK, help="where the test signals and outputs go")
     a = ap.parse_args()
+    globals()["WORK"] = a.work
     parts = set(a.only.split(","))
     t0 = time.perf_counter()
     sig = signals()
-    res = {"what": "M6 stage 8: playback speed with the pitch kept and the equalizer, reelport against VLC 3.0.24",
+    res = {"what": "M6 stage 8 (8b): playback speed with the pitch kept and the equalizer, reelport against VLC 3.0.24",
            "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "vlc": players.vlc_version(), "rate": RATE}
     with concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
         if "speed" in parts:
