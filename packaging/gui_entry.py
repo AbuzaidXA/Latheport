@@ -1,5 +1,17 @@
 import sys
 
+if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
+    # One video or music file (a double-click): reelport opens the window, the file, the first picture and the
+    # sound on its own threads before anything heavy is imported; the player's controls follow (player.py).
+    # Anything else, and a file of another kind, goes on to the main window below.
+    from latheport.quickplay import start as _quickstart
+
+    _started = _quickstart(sys.argv[1])
+    if _started is not None:
+        from latheport.player import main as _player
+
+        sys.exit(_player(_started))
+
 if len(sys.argv) > 1 and sys.argv[1] == "--cli":
     # started by latheport-cli.exe (packaging/launcher): take its console, so Ctrl+C reaches
     # this program too; output goes to the handles it passed on (its console, a pipe or a file)

@@ -42,6 +42,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication
 
 from latheport import __version__, gui, registry
+from latheport import theme as palettes
 
 NEW = ["A photo editor: adjust, crop, draw, add text, hide", "Video timeline, PDF tools, smart tools on your PC"]
 GONE = "Was ConvertAll. Needs no Ghostscript: 24 MB less"
@@ -87,8 +88,8 @@ def settle(app) -> None:
 
 
 def window(app, theme: str, settings_dir: Path):
-    gui.is_dark = lambda t=theme: t == "dark"
-    gui.apply_theme(app)
+    palettes.is_dark = lambda t=theme: t == "dark"
+    palettes.apply_theme(app)
     settings = QSettings(str(settings_dir / f"settings-{theme}.ini"), QSettings.IniFormat)
     gui.QSettings = lambda *a: settings
     w = gui.Window()
@@ -140,7 +141,7 @@ def after_converting(app, theme: str, model: Path, work: Path) -> QImage:
         a, b = w.grab().toImage(), dialog.grab().toImage()
         dialog.close()
         pad = 24
-        theme_bg = QColor(gui.DARK["bg"] if theme == "dark" else gui.LIGHT["bg"])
+        theme_bg = QColor(palettes.DARK["bg"] if theme == "dark" else palettes.LIGHT["bg"])
         img = QImage(a.width() + b.width() + 3 * pad, max(a.height(), b.height()) + 2 * pad, QImage.Format_RGB32)
         img.fill(theme_bg)
         p = QPainter(img)
@@ -238,7 +239,7 @@ def editing(app, theme: str, work: Path) -> QImage:
 def promo(shot: QImage) -> QImage:
     """1600 x 900 (an X post's picture, and the top of the README): the real window on the left; on the
     right the release, the engines it no longer needs, its times beside the last one's, and what's new."""
-    dark = gui.DARK
+    dark = palettes.DARK
     img = QImage(1600, 900, QImage.Format_RGB32)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)

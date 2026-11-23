@@ -334,6 +334,29 @@ def cmd_view(paths: list[Path]) -> int:
     return gui_main(["--view", *files])
 
 
+def cmd_play(path: Path) -> int:
+    """Play a video or music file in Latheport's player. The installed terminal tool hands it to Latheport.exe
+    next to it (which starts playing before it loads anything else); from source it plays in this process."""
+    from . import quickplay
+    if not path.is_file():
+        print(f"Not found: {path}", file=sys.stderr)
+        return 2
+    if not quickplay.playable(str(path)):
+        print(f"{path.name} isn't a video or music file Latheport plays (it can convert it: --to FORMAT)",
+              file=sys.stderr)
+        return 2
+    if getattr(sys, "frozen", False):
+        app = Path(sys.executable).with_name("Latheport.exe")
+        if not app.is_file():
+            print(f"Latheport.exe isn't next to {Path(sys.executable).name}, so there's no player to start",
+                  file=sys.stderr)
+            return 1
+        subprocess.Popen([str(app), str(path.resolve())])
+        return 0
+    from .player import main as play
+    return play(path=str(path.resolve()))
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
@@ -381,6 +404,17 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return cmd_watch(folders, normalize(a.to), settings, a.json)
 
+    if argv and argv[0] == "play":
+        p = argparse.ArgumentParser(prog="latheport play", description="Play a video or music file in Latheport's "
+                                    "player (Space pauses, arrows seek, F is full screen, M mutes)")
+        p.add_argument("file", help="a video or music file (MP4, MKV, WebM, AVI, MP3, FLAC, M4A, Ogg...)")
+        return cmd_play(Path(p.parse_args(argv[1:]).file))
+
+    if len(argv) == 1 and not argv[0].startswith("-") and Path(argv[0]).is_file():
+        from .quickplay import playable
+        if playable(argv[0]):  # `latheport film.mkv`: nothing to convert it to was asked, so it plays
+            return cmd_play(Path(argv[0]))
+
     if argv and argv[0] == "view":
         p = argparse.ArgumentParser(prog="latheport view", description="Show 3D models in a window")
         p.add_argument("files", nargs="+", help="3D models or CAD parts")
@@ -393,7 +427,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p = argparse.ArgumentParser(prog="latheport", description="Convert, compress, edit or extract any file.",
                                 epilog="Run 'latheport engines' to see installed conversion engines, "
-                                       "'latheport view FILE' to look at a 3D model, or "
+                                       "'latheport view FILE' to look at a 3D model, "
+                                       "'latheport play FILE' to play a video or song, or "
                                        "'latheport presets' for presets and settings.")
     p.add_argument("files", nargs="+", help="files or folders (wildcards ok)")
     mode = p.add_mutually_exclusive_group(required=True)

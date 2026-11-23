@@ -11,15 +11,18 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile
-from PySide6.QtNetwork import QLocalSocket
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 SERVER_NAME = f"Latheport-{getpass.getuser()}"
 
 # A command-line flag, and the first line of a forwarded message, saying what to do with the
-# files. Without one they're opened for converting.
+# files. Without one they're opened for converting (and one video or music file alone is played:
+# packaging/gui_entry.py), so the right-click menu says --convert outright.
+CONVERT_MARKER = "--convert"
 EXTRACT_MARKER = "--extract"
 VIEW_MARKER = "--view"
-MODES = {EXTRACT_MARKER: "extract", VIEW_MARKER: "view"}
+EDIT_MARKER = "--edit"  # the player's Edit button: the main window with the file, then the editor
+MODES = {CONVERT_MARKER: "convert", EXTRACT_MARKER: "extract", VIEW_MARKER: "view", EDIT_MARKER: "edit"}
 WAIT_S = 15  # how long a launch waits for the open window to answer
 
 
@@ -29,7 +32,7 @@ def forward(files: list[str], mode: str = "convert", server: str = SERVER_NAME) 
     sock.connectToServer(server)
     if not sock.waitForConnected(300):
         return False
-    marker = [m for m, name in MODES.items() if name == mode]
+    marker = [m for m, name in MODES.items() if name == mode and mode != "convert"]
     sock.write("\n".join(marker + files).encode("utf-8"))
     while sock.bytesToWrite() and sock.waitForBytesWritten(1000):
         pass  # a long list goes out in several writes; this process may exit right after
@@ -40,10 +43,56 @@ def forward(files: list[str], mode: str = "convert", server: str = SERVER_NAME) 
 
 
 def parse_message(data: str) -> tuple[list[Path], str]:
-    """(files, "convert" | "extract" | "view")"""
+    """(files, "convert" | "extract" | "view" | "edit")"""
     lines = [ln for ln in data.splitlines() if ln.strip()]
-    mode = MODES.get(lines[0], "convert") if lines else "convert"
-    return [Path(p) for p in lines[mode != "convert":]], mode
+    if lines and lines[0] in MODES:
+        return [Path(p) for p in lines[1:]], MODES[lines[0]]
+    return [Path(p) for p in lines], "convert"
+
+
+def open_in_window(files: list[str], mode: str = "convert") -> bool:
+    """Hand files to Latheport's main window: the open one, or a new Latheport that opens it (the player's
+    Convert and Edit buttons). The player's process never loads the window itself, so a conversion goes on
+    when the player is closed. False when no new process could be started."""
+    if forward(files, mode):
+        return True
+    marker = next(m for m, name in MODES.items() if name == mode)
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, marker, *files]
+    else:
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        cmd = [str(pythonw if pythonw.exists() else sys.executable), "-m", "latheport", "--gui", marker, *files]
+    import subprocess
+    try:
+        subprocess.Popen(cmd, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
+
+
+def listen(server: QLocalServer, handle) -> None:
+    """Call handle(message) for each message another Latheport process sends. A long file list
+    can arrive in pieces, so each is handled once its sender hangs up."""
+    def on_connection():
+        conn = server.nextPendingConnection()
+        buf = bytearray()
+
+        def read():
+            buf.extend(bytes(conn.readAll()))
+
+        def done():
+            if conn.property("handled"):
+                return
+            conn.setProperty("handled", True)
+            read()
+            handle(buf.decode("utf-8", "replace"))
+            conn.deleteLater()
+        conn.readyRead.connect(read)
+        conn.disconnected.connect(done)
+        if conn.state() == QLocalSocket.UnconnectedState:  # it was over before we got here
+            done()
+    server.newConnection.connect(on_connection)
 
 
 def main(argv: list[str] | None = None) -> int:

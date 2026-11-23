@@ -15,7 +15,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from latheport import gui
+from latheport import gui, theme
 from latheport.editor import playback
 
 playback.SOUND = False  # no speakers needed (or heard) while videos play in the tests
@@ -311,6 +311,9 @@ def test_registers_extract_on_archives_and_convert_elsewhere(monkeypatch):
             pass  # another app's verb on .zip: must survive our removal
         gui.install_context_menu()
         assert value(gui._STAR_KEY, "MUIVerb") == "Open with Latheport"
+        # the convert window outright: one video alone would otherwise start the player (gui_entry.py)
+        assert " --convert " in value(gui._STAR_KEY + r"\command")
+        assert " --convert " in value(gui._DIR_KEY + r"\command")
         assert value(gui._STAR_KEY, "Version") == gui.__version__
         zip_verb = rf"{root}\SystemFileAssociations\.zip\shell\Latheport"
         assert value(zip_verb, "MUIVerb") == "Extract with Latheport"
@@ -420,7 +423,7 @@ def test_menu_offers_discord_and_about_links_to_it(window):
 
 
 def test_icon_buttons_paint_in_both_themes(window):
-    for palette in (gui.DARK, gui.LIGHT):
+    for palette in (theme.DARK, theme.LIGHT):
         gui.THEME.update(palette)
         for b in window.findChildren(gui.IconButton):
             assert not b.grab().isNull()
@@ -2038,7 +2041,7 @@ def themed(request, app, tmp_path, monkeypatch):
     """A main window in the theme asked for (the next test's window gets the usual one back)."""
     settings = QtCore.QSettings(str(tmp_path / "settings.ini"), QtCore.QSettings.IniFormat)
     monkeypatch.setattr(gui, "QSettings", lambda *a: settings)
-    monkeypatch.setattr(gui, "is_dark", lambda: request.param == "dark")
+    monkeypatch.setattr(theme, "is_dark", lambda: request.param == "dark")
     gui.apply_theme(app)
     gc.collect()
     win = gui.Window()
