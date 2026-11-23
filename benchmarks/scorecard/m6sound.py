@@ -7,6 +7,10 @@ default device: nothing about the device or its format is changed).
     python benchmarks/scorecard/m6sound.py [--runs 3] [--out benchmarks/scorecard/results/m6-sound.json]
     python benchmarks/scorecard/m6sound.py --files opus --out benchmarks/scorecard/results/m6-opus.json
                                          (M6 stage 5: Opus in Ogg and WebM, 48 kHz, 128 kbit/s)
+    python benchmarks/scorecard/m6sound.py --files aacmp3 --out benchmarks/scorecard/results/m6-aacmp3.json
+                                         (M6 stage 6: AAC in M4A and ADTS at 160 kbit/s, MP3 CBR 192 kbit/s
+                                         and VBR -q 2, 44.1 kHz; reelport decodes them with Windows Media
+                                         Foundation's decoders)
 
 Per file, players taking turns (VLC, reelport, VLC, reelport, ...):
   start    double-click to sound: from starting the player with the file to the first sample above -60 dBFS
@@ -44,6 +48,10 @@ PLAY = ROOT / "work" / "m6" / "audio" / "play"
 LOOPBACK = ROOT.parent / "reelport" / "target" / "release" / "examples" / "loopback.exe"
 FILES = ("sound44-flac.flac", "sound44-vorbis.ogg", "sound44-wav.wav")
 OPUS_FILES = ("sound48-opus.opus", "sound48-opus.webm")
+AACMP3_FILES = ("sound44-aac.m4a", "sound44-cbr.mp3", "sound44-vbr.mp3", "sound44-aac.aac")
+STAGES = {"opus": (OPUS_FILES, 5, "M6 stage 5: Opus in Ogg and WebM against VLC"),
+          "aacmp3": (AACMP3_FILES, 6, "M6 stage 6: AAC (M4A, ADTS) and MP3 (CBR, VBR) against VLC"),
+          "": (FILES, 4, "M6 stage 4: sound files (FLAC, Vorbis in Ogg, WAV) against VLC")}
 OUT = ROOT / "benchmarks" / "scorecard" / "results" / "m6-sound.json"
 SEEK_TARGETS = (22, 25, 27, 23)          # whole seconds in the tone part after the silence
 SILENT_AT = 12                           # inside the silence
@@ -229,7 +237,8 @@ def main() -> None:
     ap.add_argument("--skip", default="", help="controls")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--table", action="store_true", help="only rebuild the table of the saved results")
-    ap.add_argument("--files", default="", help="'opus' for the Opus files (M6 stage 5), else stage 4's files")
+    ap.add_argument("--files", default="", choices=sorted(STAGES), help="'opus' (M6 stage 5) or 'aacmp3' (stage 6), "
+                    "else stage 4's files")
     args = ap.parse_args()
     if args.table:
         results = json.loads(args.out.read_text("utf-8"))
@@ -242,13 +251,11 @@ def main() -> None:
     m6.cap_memory(m6.MEMORY_CAP_GB)
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     wall0 = time.perf_counter()
-    opus = args.files == "opus"
-    files = OPUS_FILES if opus else FILES
-    results = {"scorecard": "M6 stage 5: Opus in Ogg and WebM against VLC" if opus else
-               "M6 stage 4: sound files (FLAC, Vorbis in Ogg, WAV) against VLC",
+    files, stage, title = STAGES[args.files]
+    results = {"scorecard": title,
                "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
                "machine": measure.machine(), "vlc": players.vlc_version(),
-               "reelport": f"0.0.1 (M6 stage {5 if opus else 4}, host A)",
+               "reelport": f"0.0.1 (M6 stage {stage}, host A)",
                "signal": "1 kHz at -30 dBFS, first half of every second, silent 10..20 s; loopback threshold "
                          f"{THRESHOLD_DB} dBFS", "files": {}, "sessions": []}
     if "controls" not in args.skip:
