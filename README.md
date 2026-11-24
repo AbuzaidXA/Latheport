@@ -21,7 +21,14 @@ Move the `Latheport` folder wherever you like. Keep `Latheport.exe` and its `_in
 ## Using it
 
 - **Window:** `Latheport.exe`. It has no system title bar: drag it by its header (with the version beside the name), double-click there to maximise; it still snaps to the screen's edges and shows Windows 11's snap layouts. Drop files or folders on it, choose a format (the most common conversion for that file is already picked, and next time it remembers yours), click **Convert**. Archives also get **Extract here**. While it runs, **Convert** turns into **Cancel**; closing the window mid-conversion asks first, then stops it cleanly. Output lands next to the original and never overwrites (`photo (1).png`). From the keyboard: Ctrl+O chooses files (or Tab to the drop area and press Enter), Ctrl+Enter converts, Esc cancels.
-- **Player:** open a video or song with `Latheport.exe` (*Open with*, or drop it on the program) and it plays in Latheport's own player window: the first picture comes up before the rest of Latheport has loaded. A bar over the bottom of the picture has play and pause, the time line (click or drag to go anywhere), the time, the volume, **Convert...** and **Edit...** (they open the file in the main window) and full screen; it hides while a video plays and the mouse rests, and comes back when the mouse moves. Space pauses, Left and Right go 5 s back or on (30 s with Ctrl), Up and Down or the mouse wheel change the volume, M mutes, F, Alt+Enter or a double-click is full screen and Esc leaves it, Home goes to the start. Drop another file on the window, or open one while the player is open, and it plays in the same window. A song shows its cover (from the file, else a `cover.jpg` or `folder.jpg` beside it) with its title and artist; one with no cover shows its title on a panel in Latheport's colours. The volume and mute you set are kept for the next file. Videos: MP4, MOV, MKV, WebM, AVI, TS, M2TS, MPG, VOB and FLV; sound: MP3, M4A, AAC, FLAC, WAV, Ogg, Opus, MKA, AC3 and DTS. The right-click entry still opens files in the main window, ready to convert.
+- **Player:** open a video or song with `Latheport.exe` (*Open with*, or drop it on the program) and it plays in Latheport's own player window: the first picture comes up before the rest of Latheport has loaded. A bar over the bottom of the picture has play and pause, the time line (click or drag to go anywhere), the time, the speed, the chapters, the playlist, the volume, **Convert...** and **Edit...** (they open the file in the main window), the mini player and full screen; it hides while a video plays and the mouse rests, and comes back when the mouse moves. Right-click the picture for everything the player does, each with its key ([Player keys](#player-keys)). A song shows its cover (from the file, else a `cover.jpg` or `folder.jpg` beside it) with its title and artist; one with no cover shows its title on a panel in Latheport's colours. The volume and mute you set are kept for the next file. Videos: MP4, MOV, MKV, WebM, AVI, TS, M2TS, MPG, VOB and FLV; sound: MP3, M4A, AAC, FLAC, WAV, Ogg, Opus, MKA, AC3 and DTS. The right-click entry still opens files in the main window, ready to convert.
+  - *Playlist:* open several files at once (pick them in Explorer and press Enter), a folder (`latheport play FOLDER`: its videos and songs in the order Explorer shows them, folders first) or an M3U or M3U8 playlist, and they play one after another; N and P go to the next and previous file. Files you drop on the window, or open while the player is open, are added to the end (one on its own plays straight away). Ctrl+L shows the list down the right of the picture: double-click a file to play it, right-click it to take it out, and *Add*, *Open* and *Save* (an M3U8, with the files beside it written relative to it so the folder can move).
+  - *Resume:* a video or song of 3 minutes or more starts where you left it, on the same frame; Home goes back to the start. Nothing is kept for shorter files or for a file left in its last 5%. The places of the last 200 files are kept in Latheport's settings, and a file changed since starts from the beginning.
+  - *Chapters* (MKV and MP4): marked on the time line, listed by the chapters button or C, and Page Down and Page Up go to the next or previous one (Page Up more than 1.5 s into a chapter goes back to its start).
+  - *Speed:* 0.25x to 4x, with the pitch kept: ] faster, [ slower, = or Backspace back to normal, or the speed button.
+  - *A-B loop:* press L at the start of the part you want and L again at its end, and it plays over and over (shown on the time line); a third L ends it.
+  - *Frames:* period and comma step one frame on or back, paused. S saves the frame on screen as a PNG at the video's own size in your Pictures folder, named after the file and the frame's time (`film 00-01-02.033.png`).
+  - *Mini player:* Ctrl+M (or the button beside full screen) makes the window small and always on top, in the bottom right corner of its screen, with play, the time and the way back; Ctrl+M or Esc brings it back as it was.
 - **Keyboard:** Ctrl+O chooses files (or Tab to the drop area and press Enter), Ctrl+Enter converts, Esc cancels.
 - **3D preview:** drop one 3D model or CAD part and it shows right in the window: drag to turn it, right-drag to move it, scroll to zoom. The expand button in its corner (or a double-click) opens it in a big window with a wireframe view and its size, parts, triangles and materials. Animated models play, in the preview and in the big window, where you can pause, scrub along the timeline, or pick which take to play; rigged characters bend and blend shapes change as they move. It shows every format below that Latheport can turn into a 3D model, textures and colors included.
 - **What it keeps:** point at a format in the list to see the route it takes (*via PDF*) and what it can't keep, for example *"JPG has no transparency: see-through areas become white"* or *"STL holds one mesh: all parts are merged into one, without their names"*. After converting, the status line says the most important of those, and **Details** shows the whole report: the route and the tools that did each step, what was left out, and what Latheport checked on the result (see [What Latheport checks](#what-latheport-checks)). *Copy report* puts it on the clipboard.
@@ -43,6 +50,30 @@ Move the `Latheport` folder wherever you like. Keep `Latheport.exe` and its `_in
 - **More files while it's busy:** drop them anyway. They wait their turn in a list under the window (each becomes what's converting now when it can, else what that kind of file usually becomes); select one and press Delete to take it out. *Cancel* stops the list too.
 - **Watch folders:** ☰ → *Watch folders…*, add a folder and pick what its files become. While Latheport is open, anything that lands there (a download, a scan, a copy) is converted into a `Converted` folder inside it once it has finished arriving; the original stays, and files that were there before are left alone. Tick *Keep watching from the notification area* to keep it going after closing the window; a file that fails then says so in a notification. A folder that isn't there (renamed, or on a drive that isn't plugged in) shows as *not there* in the list and is watched again once it's back. From a terminal: `latheport watch Downloads --to pdf`.
 - **Updates:** once a day (also while the window stays open for days, and an hour later when GitHub couldn't be reached), the window asks GitHub whether a newer Latheport is out and, if so, says so in a slim banner under the header. **Update now** (with its size) downloads it, with progress and *Cancel*, checks it against the SHA-256 GitHub lists for it, and unpacks it next to your copy; **Restart to update** closes Latheport and opens the new version in the same folder, so the right-click menu and Start menu shortcut keep working. Your old copy is kept until the new one has opened, and comes back by itself if it doesn't. It always goes straight to the newest version, however many you've skipped. *See what's new* opens the release's page, *Not now* hides that version for good, *Later* keeps a downloaded update for the next restart. Nothing is downloaded or installed without the click, and nothing about you or your files is sent. Turn it off in ☰ → *Check for updates once a day*. (From source, or in a folder Latheport can't write to, the banner links to the release instead.) **Update now** came in 1.5: ConvertAll 1.4 and earlier only linked to the release, so getting 1.5 is the one download you unzip yourself.
+
+### Player keys
+
+| Key | What it does |
+| --- | --- |
+| Space | Play or pause |
+| Left, Right | 5 s back or on (Ctrl: 30 s) |
+| Up, Down, mouse wheel | Volume |
+| M | Mute |
+| F, Alt+Enter, double-click | Full screen (Esc leaves it) |
+| Home | Back to the start |
+| N, P | Next or previous file in the playlist |
+| Page Down, Page Up | Next or previous chapter |
+| C | Chapter menu |
+| ], [ | Faster or slower (0.25x to 4x, pitch kept) |
+| =, Backspace | Normal speed |
+| L | A-B loop: start, end, off |
+| . , | One frame on or back (pauses) |
+| S | Screenshot of the frame (PNG, the video's own size) |
+| Ctrl+L | Playlist |
+| Ctrl+M | Mini player (small, always on top) |
+| Ctrl+O | Open files |
+| Ctrl+Shift+O | Open a folder |
+| Ctrl+S | Save the playlist (M3U8) |
 
 ## Smart tools
 
@@ -155,6 +186,7 @@ latheport archive.rar --extract        # unpack
 latheport bracket.step --to stl        # CAD -> printable mesh
 latheport view chair.fbx               # look at a 3D model, in a window
 latheport play film.mkv                # play a video or song in Latheport's player (also: latheport film.mkv)
+latheport play "Season 1" extra.mp4  # a folder (in Explorer's order) and a file, one after another; an .m3u8 too
 latheport engines [--install ffmpeg]
 
 latheport clip.mov --to gif --plan     # the route, what it can't keep, the settings it takes; converts nothing

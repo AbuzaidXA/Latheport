@@ -9,13 +9,19 @@ never in the taskbar, never taking the keyboard. Keys, double-clicks, the wheel 
 player as reelport INPUT events (reelport.h, RP_HOST_INPUT); Space pauses inside reelport itself.
 
 This module never imports gui.py: Convert... and Edit... hand the file to Latheport's main window (the open
-one, or a new process: instance.open_in_window), so playing costs only Qt and this file."""
+one, or a new process: instance.open_in_window), so playing costs only Qt and this file.
+
+Stage 7b: a playlist (several files, a folder or an M3U, with next and previous; drops add to it), resume (resume.py),
+chapters, speed with the pitch kept (reelport's stretcher), an A-B loop, frame steps, a screenshot of the frame as a
+PNG at the video's own size, a mini player, and a right-click menu that reaches all of it. The keys are in KEYS."""
 
 from __future__ import annotations
 
 import ctypes
+import math
 import os
 import sys
+import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -23,16 +29,20 @@ from pathlib import Path
 import reelport
 from PySide6.QtCore import (
     QObject,
+    QPoint,
     QPointF,
     QRectF,
     QSettings,
     QSize,
+    QStandardPaths,
     Qt,
     QTimer,
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QColor,
+    QCursor,
     QFont,
     QFontMetricsF,
     QGuiApplication,
@@ -45,12 +55,18 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
+    QFileDialog,
     QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from . import cover, quickplay, theme
+from . import cover, playlist, quickplay, resume, theme
 
 SEEK_STEP = 5.0       # seconds an arrow key moves; with Ctrl, SEEK_BIG
 SEEK_BIG = 30.0
@@ -59,12 +75,44 @@ IDLE_MS = 3000        # the bar hides after the mouse rests this long over a pla
 SCRUB_MS = 80         # while the seek bar is dragged, a keyframe seek at most this often
 BAR_W, BAR_H = 920, 84  # the bar's widest and its height (logical pixels)
 MARGIN = 16
+SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0)  # what [ and ] step through
+NOTICE_MS = 2500      # a notice (speed, loop, chapter, screenshot) stays this long in the bar
+BURST_S = 2.0         # files handed over this soon after the last (several picked in Explorer) are added, not played
+CHAPTER_BACK_S = 1.5  # Page Up this far into a chapter goes to its start; sooner, to the chapter before
+LIST_W = 340          # the playlist panel's width (logical pixels)
+MINI_W = 400          # the mini player's width (logical pixels)
 
 # virtual-key codes (RP_INPUT_KEY's a) and modifier bits (its b)
-VK_RETURN, VK_ESCAPE, VK_END, VK_HOME = 0x0D, 0x1B, 0x23, 0x24
+VK_BACK, VK_RETURN, VK_ESCAPE, VK_END, VK_HOME = 0x08, 0x0D, 0x1B, 0x23, 0x24
+VK_PRIOR, VK_NEXT = 0x21, 0x22  # Page Up, Page Down
 VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN = 0x25, 0x26, 0x27, 0x28
-VK_F, VK_M, VK_PLAY_PAUSE = 0x46, 0x4D, 0xB3
+VK_C, VK_F, VK_L, VK_M, VK_N, VK_O, VK_P, VK_S = 0x43, 0x46, 0x4C, 0x4D, 0x4E, 0x4F, 0x50, 0x53
+VK_PLAY_PAUSE, VK_MEDIA_NEXT, VK_MEDIA_PREV = 0xB3, 0xB0, 0xB1
+VK_EQUALS, VK_COMMA, VK_PERIOD, VK_OPEN, VK_CLOSE = 0xBB, 0xBC, 0xBE, 0xDB, 0xDD  # = , . [ ]
 SHIFT, CTRL, ALT = 1, 2, 4
+
+# Every key the player answers, as the README and the right-click menu list them.
+KEYS = [
+    ("Space", "Play or pause"),
+    ("Left, Right", "5 s back or on (Ctrl: 30 s)"),
+    ("Up, Down, mouse wheel", "Volume"),
+    ("M", "Mute"),
+    ("F, Alt+Enter, double-click", "Full screen (Esc leaves it)"),
+    ("Home", "Back to the start"),
+    ("N, P", "Next or previous file in the playlist"),
+    ("Page Down, Page Up", "Next or previous chapter"),
+    ("C", "Chapter menu"),
+    ("], [", "Faster or slower (0.25x to 4x, pitch kept)"),
+    ("=, Backspace", "Normal speed"),
+    ("L", "A-B loop: start, end, off"),
+    (". ,", "One frame on or back (pauses)"),
+    ("S", "Screenshot of the frame (PNG, the video's own size)"),
+    ("Ctrl+L", "Playlist"),
+    ("Ctrl+M", "Mini player (small, always on top)"),
+    ("Ctrl+O", "Open files"),
+    ("Ctrl+Shift+O", "Open a folder"),
+    ("Ctrl+S", "Save the playlist (M3U8)"),
+]
 
 user32 = ctypes.WinDLL("user32", use_last_error=True) if sys.platform == "win32" else None
 WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG,
@@ -94,6 +142,15 @@ if user32 is not None:
     user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, ctypes.c_void_p,
                                        wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
     user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.MonitorFromWindow.restype = wintypes.HANDLE
+    user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD)]
 
 
 def clock(seconds: float) -> str:
@@ -101,6 +158,19 @@ def clock(seconds: float) -> str:
     s = max(0, int(seconds))
     h, m, s = s // 3600, s // 60 % 60, s % 60
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def speed_text(s: float) -> str:
+    """1×, 0.25×, 1.5×"""
+    return f"{s:g}×"
+
+
+def shot_name(stem: str, seconds: float) -> str:
+    """'film 00-01-02.033.png': the file's name and the frame's time (no colons: Windows names can't have them)."""
+    ms = round(max(0.0, seconds) * 1000)
+    h, rest = divmod(ms, 3_600_000)
+    m, rest = divmod(rest, 60_000)
+    return f"{stem} {h:02d}-{m:02d}-{rest // 1000:02d}.{rest % 1000:03d}.png"
 
 
 def colour(key: str, alpha: int = 255) -> QColor:
@@ -150,6 +220,28 @@ def icon_paths(name: str) -> tuple[QPainterPath, QPainterPath]:
                 line.moveTo(ix - sx * 5, iy)
                 line.lineTo(ix, iy)
                 line.lineTo(ix, iy + sy * 4.5)
+    elif name in ("prev", "next"):  # a triangle against a bar
+        s = 1 if name == "next" else -1
+        fill.moveTo(12 - s * 6, 6)
+        fill.lineTo(12 + s * 4, 12)
+        fill.lineTo(12 - s * 6, 18)
+        fill.closeSubpath()
+        fill.addRoundedRect(QRectF(16.5 if s > 0 else 5.3, 6, 2.2, 12), 1, 1)
+    elif name == "list":  # three lines, a dot before each
+        for y in (7, 12, 17):
+            fill.addEllipse(QPointF(5.5, y), 1.4, 1.4)
+            line.moveTo(9.5, y)
+            line.lineTo(19.5, y)
+    elif name == "chapters":  # a bookmark
+        line.moveTo(7, 4)
+        line.lineTo(17, 4)
+        line.lineTo(17, 20)
+        line.lineTo(12, 16)
+        line.lineTo(7, 20)
+        line.closeSubpath()
+    elif name in ("mini", "unmini"):  # a screen with a small picture in its corner (or a big one)
+        line.addRoundedRect(QRectF(3, 5, 18, 14), 2, 2)
+        fill.addRoundedRect(QRectF(12, 11, 7, 6) if name == "mini" else QRectF(5, 7, 14, 10), 1, 1)
     elif name == "note":  # a music note, for a song without a cover
         fill.addEllipse(QPointF(8, 17.5), 3.2, 2.6)
         fill.addEllipse(QPointF(16, 15), 3.2, 2.6)
@@ -229,7 +321,7 @@ class Button(QAbstractButton):
                 p.setPen(Qt.NoPen)
                 p.setBrush(colour("accent_soft"))
                 p.drawRoundedRect(r, 9, 9)
-            ink = colour("accent" if self.isDown() else "text")
+            ink = colour("accent" if self.isDown() else "text" if self.isEnabled() else "border")
             inset = 6 if self.icon in ("play", "pause") and self.width() >= 40 else 7
             paint_icon(p, self.icon, QRectF(inset, inset, self.width() - 2 * inset, self.height() - 2 * inset), ink)
         p.end()
@@ -247,6 +339,8 @@ class SeekBar(QWidget):
         self.position = 0.0
         self.dragging = False
         self.hover_x: float | None = None
+        self.marks: list[float] = []  # chapter starts, drawn as ticks
+        self.loop: tuple[float | None, float | None] = (None, None)  # the A-B loop's ends
         self.setFixedHeight(22)
         self.setFocusPolicy(Qt.NoFocus)
         self.setCursor(Qt.PointingHandCursor)
@@ -258,6 +352,14 @@ class SeekBar(QWidget):
             self.duration = duration
         if not self.dragging:
             self.position = position
+        self.update()
+
+    def set_marks(self, marks: list[float]) -> None:
+        self.marks = [m for m in marks if m > 0]
+        self.update()
+
+    def set_loop(self, a: float | None, b: float | None) -> None:
+        self.loop = (a, b)
         self.update()
 
     def _groove(self) -> QRectF:
@@ -300,10 +402,27 @@ class SeekBar(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(colour("border"))
         p.drawRoundedRect(g, 2, 2)
+
+        def x_of(t: float) -> float:
+            return g.x() + g.width() * min(max(t / self.duration, 0.0), 1.0) if self.duration > 0 else g.x()
+        a, b = self.loop
+        if a is not None:  # the loop: a soft band from A to B (or to the end while B isn't set), a post at each end
+            right = x_of(b) if b is not None else x_of(self.duration)
+            p.setBrush(colour("accent", 70))
+            p.drawRoundedRect(QRectF(x_of(a), g.y() - 5, max(2.0, right - x_of(a)), g.height() + 10), 3, 3)
+            p.setBrush(colour("accent"))
+            for t in (a, b):
+                if t is not None:
+                    p.drawRect(QRectF(x_of(t) - 1, g.y() - 6, 2, g.height() + 12))
         share = self.position / self.duration if self.duration > 0 else 0.0
         done = QRectF(g.x(), g.y(), g.width() * min(max(share, 0.0), 1.0), g.height())
         p.setBrush(colour("accent"))
         p.drawRoundedRect(done, 2, 2)
+        if self.marks and self.duration > 0:  # chapters: a gap in the line at each start
+            p.setBrush(colour("surface"))
+            for t in self.marks:
+                p.drawRect(QRectF(x_of(t) - 1, g.y() - 1, 2, g.height() + 2))
+            p.setBrush(colour("accent"))
         big = self.dragging or self.hover_x is not None
         radius = 7 if big else 5
         p.drawEllipse(QPointF(done.right(), g.center().y()), radius, radius)
@@ -392,6 +511,10 @@ class Floating(QWidget):
         if self.player:
             self.player.change_volume(VOLUME_STEP * e.angleDelta().y() / 120)
 
+    def contextMenuEvent(self, e) -> None:
+        if self.player:
+            self.player.show_menu(e.globalPos())
+
     def dragEnterEvent(self, e) -> None:
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
@@ -415,7 +538,9 @@ class Bar(Floating):
         self.setMouseTracking(True)
         self.painted = False
         self.seekbar = SeekBar()
+        self.prev = Button("prev", tip="Previous file (P)", size=32)
         self.play = Button("play", tip="Play (Space)", size=40)
+        self.next = Button("next", tip="Next file (N)", size=32)
         self.time = QWidget()
         self.time.setFixedHeight(30)
         self.time_text = "0:00 / 0:00"
@@ -423,29 +548,45 @@ class Bar(Floating):
         self.name = QWidget()
         self.name.setFixedHeight(30)
         self.name_text = ""
+        self.notice_text = ""  # shown in the name's place for a moment (Player.notice)
         self.name.paintEvent = self._paint_name
+        self.speed = Button(text=speed_text(1.0), tip="Speed (] faster, [ slower, = normal)")
+        self.chapters = Button("chapters", tip="Chapters (C; Page Up, Page Down)", size=32)
+        self.list = Button("list", tip="Playlist (Ctrl+L)", size=32)
         self.volume_btn = Button("volume2", tip="Mute (M)")
         self.volume = VolumeSlider()
         self.convert = Button(text="Convert…", tip="Convert this file in Latheport's main window")
         self.edit = Button(text="Edit…", tip="Trim, crop and adjust this file in Latheport's editor")
+        self.mini = Button("mini", tip="Mini player (Ctrl+M)", size=32)
         self.full = Button("full", tip="Full screen (F, double-click)")
+        self.prev.hide()
+        self.next.hide()
+        self.chapters.hide()
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.addWidget(self.seekbar)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
+        row.addWidget(self.prev)
         row.addWidget(self.play)
+        row.addWidget(self.next)
         row.addWidget(self.time)
         row.addSpacing(6)
         row.addWidget(self.name, 1)
         row.addSpacing(6)
+        row.addWidget(self.speed)
+        row.addWidget(self.chapters)
+        row.addWidget(self.list)
         row.addWidget(self.volume_btn)
         row.addWidget(self.volume)
         row.addSpacing(8)
         row.addWidget(self.convert)
         row.addWidget(self.edit)
+        row.addWidget(self.mini)
         row.addWidget(self.full)
+        self.is_mini = False
+        self.full_only = (self.speed, self.list, self.volume, self.convert, self.edit, self.full)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 6, 12, 8)
         lay.setSpacing(2)
@@ -459,11 +600,21 @@ class Bar(Floating):
 
     def setVisible(self, visible: bool) -> None:
         if visible and self.fit_due:
-            for b in (self.convert, self.edit):
+            for b in (self.convert, self.edit, self.speed):
                 b.measured = True
                 b.updateGeometry()
             self._fit_time()
         super().setVisible(visible)
+
+    def set_mini(self, on: bool, chapters: bool) -> None:
+        """The mini player's bar: play, the time and the way back; the rest waits for the full window."""
+        self.is_mini = on
+        for w in self.full_only:
+            w.setVisible(not on)
+        self.chapters.setVisible(chapters and not on)
+        self.mini.icon = "unmini" if on else "mini"
+        self.mini.setToolTip("Back to the full window (Ctrl+M)" if on else "Mini player (Ctrl+M)")
+        self.mini.update()
 
     def _fit_time(self) -> None:
         """Wide enough for any time of this length, so the name beside it doesn't move as the seconds go by."""
@@ -492,12 +643,21 @@ class Bar(Floating):
         p.drawText(QRectF(self.time.rect()), Qt.AlignVCenter | Qt.AlignLeft, self.time_text)
         p.end()
 
+    def set_notice(self, text: str) -> None:
+        self.notice_text = text
+        self.name.update()
+
     def _paint_name(self, e) -> None:
         p = QPainter(self.name)
-        p.setPen(colour("muted"))
-        fm = QFontMetricsF(self.name.font())
+        notice = bool(self.notice_text)
+        if notice:
+            f = QFont(self.name.font())
+            f.setWeight(QFont.DemiBold)
+            p.setFont(f)
+        p.setPen(colour("accent" if notice else "muted"))
+        fm = QFontMetricsF(p.font())
         p.drawText(QRectF(self.name.rect()), Qt.AlignVCenter | Qt.AlignLeft,
-                   fm.elidedText(self.name_text, Qt.ElideMiddle, self.name.width()))
+                   fm.elidedText(self.notice_text or self.name_text, Qt.ElideMiddle, self.name.width()))
         p.end()
 
     def paintEvent(self, e) -> None:
@@ -624,6 +784,87 @@ class Panel(Floating):
         p.end()
 
 
+class ListPanel(Floating):
+    """The playlist, down the right of the video: the files in order (the one playing in the accent), a
+    double-click plays one, and Add, Open and Save under them. Made the first time it's wanted."""
+
+    def __init__(self):
+        super().__init__(translucent=False)
+        self.setObjectName("playerList")
+        self.setWindowTitle("Latheport playlist")
+        self.title = QLabel("Playlist")
+        f = QFont(self.title.font())
+        f.setPointSizeF(11)
+        f.setWeight(QFont.DemiBold)
+        self.title.setFont(f)
+        self.count = QLabel("")
+        self.count.setObjectName("legend")
+        self.items = QListWidget()
+        self.items.setObjectName("queue")
+        self.items.setFocusPolicy(Qt.NoFocus)
+        self.items.setUniformItemSizes(True)
+        self.items.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.items.itemDoubleClicked.connect(lambda it: self.player and self.player.play_index(self.items.row(it)))
+        self.items.customContextMenuRequested.connect(self._item_menu)
+        self.add = QPushButton("Add…")
+        self.open = QPushButton("Open…")
+        self.save = QPushButton("Save…")
+        for b, tip in ((self.add, "Add files to the end"), (self.open, "Open an M3U or M3U8 playlist"),
+                       (self.save, "Save this list as an M3U8 playlist (Ctrl+S)")):
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setToolTip(tip)
+        self.add.clicked.connect(lambda: self.player and self.player.open_files_dialog(play=False))
+        self.open.clicked.connect(lambda: self.player and self.player.load_playlist())
+        self.save.clicked.connect(lambda: self.player and self.player.save_playlist())
+        head = QHBoxLayout()
+        head.addWidget(self.title)
+        head.addStretch(1)
+        head.addWidget(self.count)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
+        for b in (self.add, self.open, self.save):
+            buttons.addWidget(b)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(8)
+        lay.addLayout(head)
+        lay.addWidget(self.items, 1)
+        lay.addLayout(buttons)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), colour("bg"))
+        p.setPen(QPen(colour("border"), 1))
+        p.drawRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5))
+        p.end()
+
+    def show_list(self, items: list[Path], index: int) -> None:
+        self.items.clear()
+        for i, p in enumerate(items):
+            it = QListWidgetItem(f"{i + 1}.  {p.name}")
+            it.setToolTip(str(p))
+            if i == index:
+                f = QFont(self.items.font())
+                f.setWeight(QFont.DemiBold)
+                it.setFont(f)
+                it.setForeground(colour("accent"))
+            self.items.addItem(it)
+        self.count.setText(f"{len(items)} file{'s' if len(items) != 1 else ''}")
+        if 0 <= index < len(items):
+            self.items.scrollToItem(self.items.item(index))
+        self.save.setEnabled(bool(items))
+
+    def _item_menu(self, pos) -> None:
+        it = self.items.itemAt(pos)
+        if it is None or not self.player:
+            return
+        row = self.items.row(it)
+        m = QMenu(self)
+        m.addAction("Play", lambda: self.player.play_index(row))
+        m.addAction("Remove from the playlist", lambda: self.player.remove_index(row))
+        m.popup(self.items.viewport().mapToGlobal(pos))
+
+
 # ---------------------------------------------------------------- the player
 
 def layout(rect: tuple[int, int, int, int], scale: float) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
@@ -634,6 +875,15 @@ def layout(rect: tuple[int, int, int, int], scale: float) -> tuple[tuple[int, in
     bw = min(w - 2 * margin, round(BAR_W * scale))
     bh = round(BAR_H * scale)
     return (x + (w - bw) // 2, y + h - margin - bh, bw, bh), (x, y, w, h)
+
+
+def list_layout(rect: tuple[int, int, int, int], scale: float) -> tuple[int, int, int, int]:
+    """The playlist panel's rectangle: down the right of the video, above the bar, LIST_W wide (at most 45% of it)."""
+    x, y, w, h = rect
+    margin = round((MARGIN if w >= 560 else 8) * scale)
+    pw = min(round(LIST_W * scale), int(w * 0.45))
+    ph = max(round(120 * scale), h - 3 * margin - round(BAR_H * scale))
+    return x + w - margin - pw, y + margin, pw, ph
 
 
 class Bridge(QObject):
@@ -655,7 +905,8 @@ class Player(QObject):
     """One player window: reelport's session (its window, the picture, the sound) and Latheport's controls."""
     closed = Signal()
 
-    def __init__(self, session: reelport.Player, path: str, settings: QSettings | None = None, error: str = ""):
+    def __init__(self, session: reelport.Player, path: str, settings: QSettings | None = None, error: str = "",
+                 items: list | None = None, resumed: float = 0.0):
         super().__init__()
         self.session = session
         self.path = Path(path) if path else None
@@ -664,17 +915,34 @@ class Player(QObject):
         self.native = QGuiApplication.platformName() == "windows" and bool(self.video)
         self.state = reelport.State.OPENING
         self.position = self.duration = 0.0
+        self.clock_at = time.monotonic()  # when self.position was read: the label runs on from it while playing
         self.sound_only = False
         self.fullscreen = False
         self.error = ""
         self.pending: tuple[float, float] | None = None  # (target, when): arrow seeks add up while they run
         self.last_scrub = 0.0
         self.volume, self.muted = 1.0, False
+        self.speed = 1.0
         self.shown_at = None
         self.error_text = ""
         self.done = False
         self._drops: list[str] = []
         self.bar_rect: tuple[int, int, int, int] | None = None  # where place() put the bar (physical pixels)
+        self.chapters: list[reelport.Chapter] = []
+        self.loop_a: float | None = None
+        self.loop_b: float | None = None
+        self.mini = False
+        self.normal_rect: tuple[int, int, int, int] | None = None  # the window before the mini player
+        self.list_panel: ListPanel | None = None
+        self.list_wanted = False
+        self.last_open = time.monotonic()  # handovers soon after this are a multi-file open (BURST_S)
+        self.resumed = resumed
+        self.shot_dir: Path | None = None  # screenshots go here (None: the Pictures folder)
+        self.last_shot: Path | None = None
+        self.shot_thread: threading.Thread | None = None
+        self._menus: list[QMenu] = []  # the menu on screen, kept alive while it is
+        start = [Path(p) for p in items] if items else ([self.path] if self.path is not None else [])
+        self.playlist = playlist.Playlist(start, 0)
         self.bar = Bar()
         self.panel = Panel()
         for w in (self.bar, self.panel):
@@ -682,12 +950,18 @@ class Player(QObject):
             w.own(self.video)
         b = self.bar
         b.play.clicked.connect(self.toggle)
+        b.prev.clicked.connect(self.prev_file)
+        b.next.clicked.connect(self.next_file)
         b.seekbar.scrub.connect(self.scrub)
         b.seekbar.seek.connect(lambda s: self.seek_to(s, exact=True))
         b.volume_btn.clicked.connect(self.toggle_mute)
         b.volume.moved.connect(self.set_volume)
+        b.speed.clicked.connect(lambda: self.show_speed_menu())
+        b.chapters.clicked.connect(lambda: self.show_chapter_menu())
+        b.list.clicked.connect(self.toggle_list)
         b.convert.clicked.connect(self.convert)
         b.edit.clicked.connect(self.edit)
+        b.mini.clicked.connect(self.toggle_mini)
         b.full.clicked.connect(self.toggle_fullscreen)
         self.idle = QTimer(self)
         self.idle.setSingleShot(True)
@@ -697,17 +971,36 @@ class Player(QObject):
         self.watch.setInterval(1000)
         self.watch.timeout.connect(self._check_open)
         self.watch.start()
+        self.second = QTimer(self)  # turns the time label at the second itself, between reelport's ticks
+        self.second.setSingleShot(True)
+        self.second.setTimerType(Qt.PreciseTimer)
+        self.second.timeout.connect(self.update_time)
+        self.looper = QTimer(self)  # the A-B loop's jump back, set for the moment the clock reaches B
+        self.looper.setSingleShot(True)
+        self.looper.setTimerType(Qt.PreciseTimer)
+        self.looper.timeout.connect(self.check_loop)
+        self.notice_timer = QTimer(self)
+        self.notice_timer.setSingleShot(True)
+        self.notice_timer.timeout.connect(lambda: self.bar.set_notice(""))
         self.bridge = Bridge()
         self.bridge.event.connect(self.on_event)
         self._hooks: list = []
         self._hook_proc = None
         self.read_sound()
+        try:
+            self.speed = session.speed
+        except reelport.ReelportError:
+            pass
+        self.bar.speed.setText(speed_text(self.speed))
         if self.path is not None:
             self.bar.set_name(self.path.name)
         if error:
             self.show_problem(error)
         else:
             self.file_opened()
+        self.show_list_buttons()
+        if resumed > 0:
+            self.notice(f"Started at {clock(resumed)}, where you left it (Home: from the start)")
         session.on_event(self.bridge.event.emit)
         self.follow_window()
         self.place()
@@ -746,6 +1039,9 @@ class Player(QObject):
             return None
         return pt.x, pt.y, r.right, r.bottom
 
+    def scale(self) -> float:
+        return (user32.GetDpiForWindow(self.video) or 96) / 96 if self.native else 1.0
+
     def place(self) -> None:
         if not self.native:
             return
@@ -753,24 +1049,28 @@ class Player(QObject):
         if rect is None:
             self.bar.hide()
             self.panel.hide()
+            if self.list_panel is not None:
+                self.list_panel.hide()
             return
-        scale = (user32.GetDpiForWindow(self.video) or 96) / 96
+        scale = self.scale()
         self.bar_rect, (px, py, pw, ph) = layout(rect, scale)
         flags = 0x0010 | 0x0004  # SWP_NOACTIVATE | SWP_NOZORDER
         user32.SetWindowPos(int(self.bar.winId()), None, *self.bar_rect, flags)
         user32.SetWindowPos(int(self.panel.winId()), None, px, py, pw, ph, flags)
+        if self.list_panel is not None:
+            user32.SetWindowPos(int(self.list_panel.winId()), None, *list_layout(rect, scale), flags)
         self.show_controls(restart=False)
         self.restack()
 
     def restack(self) -> None:
-        """Keeps the panel, then the bar, just above the video window. Windows can leave an owned window behind
-        its owner when the owner is made always-on-top (PowerToys' Always On Top does that), so the order is
-        checked on every move and each second."""
+        """Keeps the panel, the playlist, then the bar, just above the video window. Windows can leave an owned
+        window behind its owner when the owner is made always-on-top (PowerToys' Always On Top does that, and so
+        does the mini player), so the order is checked on every move and each second."""
         if not self.native:
             return
         below = self.video
-        for w in (self.panel, self.bar):
-            if not w.isVisible():
+        for w in (self.panel, getattr(self, "list_panel", None), self.bar):
+            if w is None or not w.isVisible():
                 continue
             h = int(w.winId())
             above = user32.GetWindow(below, GW_HWNDPREV)
@@ -843,6 +1143,12 @@ class Player(QObject):
         if self.native and self.path is not None:
             user32.SetWindowTextW(self.video, f"{self.path.name} - Latheport")
 
+    def notice(self, text: str) -> None:
+        """A short word in the bar where the file's name is (a speed, a loop, a chapter, a screenshot saved)."""
+        self.bar.set_notice(text)
+        self.notice_timer.start(NOTICE_MS)
+        self.show_controls()
+
     def _check_open(self) -> None:
         if not self.session.is_open:
             self.finish()
@@ -850,23 +1156,31 @@ class Player(QObject):
             self.restack()
 
     def finish(self) -> None:
-        """The video window was closed: end (the volume was saved when it changed; nothing else is kept)."""
+        """The video window was closed: end. Where a long file was left is kept (resume.py); the volume was saved
+        when it changed; nothing else is kept."""
         if self.done:
             return
+        self.remember_place()
         self.done = True
         self.watch.stop()
         self.idle.stop()
+        self.second.stop()
+        self.looper.stop()
         self.unhook()
         self.session.on_event(None)
         self.bar.hide()
         self.panel.hide()
+        if self.list_panel is not None:
+            self.list_panel.hide()
         self.closed.emit()
 
     # ---- the file ----
     def file_opened(self) -> None:
-        """A new file in the session: what it is (a song shows the panel), its name and its cover."""
+        """A new file in the session: what it is (a song shows the panel), its name, its cover, its chapters."""
         self.error = ""
         self.position = self.duration = 0.0
+        self.clock_at = time.monotonic()
+        self.clear_loop(quiet=True)
         self.bar.seekbar.set_times(0.0, 0.0)
         info: dict = {}
         try:
@@ -878,7 +1192,10 @@ class Player(QObject):
         self.sound_only = bool(tracks) and not has_video or (not tracks and self.path is not None
                                                              and self.path.suffix.lower().lstrip(".") in quickplay.SOUND)
         self.duration = float(info.get("duration") or 0.0)
-        self.bar.seekbar.set_times(0.0, self.duration)
+        if self.resumed > 0:
+            self.position = self.resumed
+        self.read_chapters()
+        self.bar.seekbar.set_times(self.position, self.duration)
         self.update_time()
         if self.path is not None:
             title, sub = describe(info, self.path)
@@ -890,29 +1207,68 @@ class Player(QObject):
         self.bar.convert.setEnabled(True)
         self.bar.edit.setEnabled(True)
         self.set_title()
+        self.show_list()
         self.show_controls()
 
+    def read_chapters(self) -> None:
+        try:
+            self.chapters = self.session.chapters()
+        except reelport.ReelportError:
+            self.chapters = []
+        self.bar.seekbar.set_marks([c.start for c in self.chapters])
+        self.bar.chapters.setVisible(len(self.chapters) > 1 and not self.mini)
+
     def open_file(self, path: str) -> None:
-        """Plays another file in the same window (a drop, or a file another launch handed over)."""
+        """Plays another file in the same window (from the playlist, a drop, or a file another launch handed over);
+        a long one starts where it was left."""
+        self.remember_place()
         if not quickplay.playable(path):
             self.path = Path(path)
             self.bar.set_name(self.path.name)
             self.show_problem(f"{self.path.name} isn't a video or music file.", title="Not something to play")
             return
+        at = resume.find(self.settings.value(resume.KEY, ""), path)
         try:
-            self.session.load(path)
+            self.session.load(path, start=at)
         except reelport.ReelportError as exc:
             self.path = Path(path)
             self.show_problem(exc.message)
             return
         self.path = Path(path)
         self.state = reelport.State.OPENING
+        self.resumed = at
+        self.last_open = time.monotonic()
         self.file_opened()
+        if at > 0:
+            self.notice(f"Started at {clock(at)}, where you left it (Home: from the start)")
 
     def open_dropped(self, files: list[str]) -> None:
-        """A drop: the first video or music file plays (the rest wait for playlists); anything else says why."""
-        playable = [f for f in files if quickplay.playable(f)]
-        self.open_file(playable[0] if playable else files[0])
+        """A drop adds its videos and songs to the playlist (a folder's in Explorer's order, a playlist's in its
+        own); the first of them plays when nothing is playing. A drop of nothing playable says why."""
+        self.open_paths(files, play=False)
+
+    def open_paths(self, paths: list[str], play: bool = True) -> None:
+        """Adds files, folders and playlists to the end of the list; plays the first added when asked to, or when
+        nothing plays now (an empty window, a message, the end)."""
+        if not paths:
+            return
+        items, skipped = playlist.expand(paths)
+        if not items:
+            name = Path(paths[0]).name if paths else ""
+            if self.state in (reelport.State.PLAYING, reelport.State.PAUSED) and not self.error:
+                self.notice(f"{name} isn't a video or music file")
+            else:
+                self.open_file(str(paths[0]))
+            return
+        idle = self.error or self.path is None or self.state in (reelport.State.ENDED, reelport.State.STOPPED,
+                                                                   reelport.State.ERROR, reelport.State.IDLE)
+        first = self.playlist.add(items)
+        if play or idle:
+            self.play_index(first)
+        else:
+            self.notice(f"Added {len(items)} file{'s' if len(items) != 1 else ''} to the playlist"
+                        + (f" ({skipped} left out)" if skipped else ""))
+        self.show_list()
 
     def show_problem(self, text: str, title: str = "Latheport can't play this file") -> None:
         there = self.path is not None and self.path.exists()
@@ -926,25 +1282,480 @@ class Player(QObject):
         self.bar.edit.setEnabled(there)
         self.show_controls()
 
+    def handed_over(self, path: str) -> None:
+        """A file another launch handed over: several picked together in Explorer come as a burst (the first
+        launch plays, the rest are added after it); one on its own plays now, added to the end."""
+        now = time.monotonic()
+        burst = now - self.last_open < BURST_S
+        self.last_open = now
+        self.open_paths([path], play=not burst)
+
+    # ---- the playlist ----
+    def play_index(self, i: int) -> None:
+        if not 0 <= i < len(self.playlist):
+            return
+        self.playlist.index = i
+        self.open_file(str(self.playlist.items[i]))
+        self.show_list()
+
+    def next_file(self) -> bool:
+        i = self.playlist.next_index()
+        if i is None:
+            self.notice("That was the last file")
+            return False
+        self.play_index(i)
+        return True
+
+    def prev_file(self) -> bool:
+        i = self.playlist.prev_index()
+        if i is None:
+            self.notice("This is the first file")
+            return False
+        self.play_index(i)
+        return True
+
+    def remove_index(self, i: int) -> None:
+        playing = i == self.playlist.index
+        self.playlist.remove(i)
+        if playing and self.playlist.current is not None:
+            self.open_file(str(self.playlist.current))
+        self.show_list()
+
+    def show_list_buttons(self) -> None:
+        many = len(self.playlist) > 1
+        self.bar.prev.setVisible(many)
+        self.bar.next.setVisible(many)
+        self.bar.prev.setEnabled(self.playlist.prev_index() is not None)
+        self.bar.next.setEnabled(self.playlist.next_index() is not None)
+
+    def show_list(self) -> None:
+        self.show_list_buttons()
+        if self.list_panel is not None:
+            self.list_panel.show_list(self.playlist.items, self.playlist.index)
+
+    def toggle_list(self) -> None:
+        self.set_list(not self.list_wanted)
+
+    def set_list(self, on: bool) -> None:
+        self.list_wanted = on and not self.mini
+        if self.list_wanted and self.list_panel is None:
+            self.list_panel = ListPanel()
+            self.list_panel.player = self
+            self.list_panel.own(self.video)
+            if not self.native:
+                self.list_panel.resize(LIST_W, 400)
+        if self.list_panel is None:
+            return
+        if self.list_wanted:
+            self.list_panel.show_list(self.playlist.items, self.playlist.index)
+            self.list_panel.show()
+            self.place()
+        else:
+            self.list_panel.hide()
+
+    def save_playlist(self, path: str | None = None) -> Path | None:
+        if not self.playlist.items:
+            return None
+        if path is None:
+            start = str((self.path.parent if self.path else Path.home()) / "Playlist.m3u8")
+            path, _ = QFileDialog.getSaveFileName(None, "Save the playlist", start,
+                                                  "Playlist (*.m3u8);;Playlist, older players (*.m3u)")
+            if not path:
+                return None
+        try:
+            playlist.write_m3u(path, self.playlist.items)
+        except OSError as exc:
+            self.notice(f"Couldn't save the playlist: {exc.strerror or exc}")
+            return None
+        self.notice(f"Saved {Path(path).name}")
+        return Path(path)
+
+    def load_playlist(self, path: str | None = None) -> bool:
+        if path is None:
+            start = str(self.path.parent if self.path else Path.home())
+            path, _ = QFileDialog.getOpenFileName(None, "Open a playlist", start, "Playlists (*.m3u8 *.m3u)")
+            if not path:
+                return False
+        items, skipped = playlist.read_m3u(path)
+        if not items:
+            self.notice(f"{Path(path).name} has nothing Latheport can play")
+            return False
+        self.remember_place()
+        self.playlist.replace(items, 0)
+        self.play_index(0)
+        if skipped:
+            self.notice(f"{skipped} entr{'ies' if skipped != 1 else 'y'} of {Path(path).name} left out "
+                        "(missing, or not a video or music file)")
+        return True
+
+    def open_files_dialog(self, play: bool = True) -> None:
+        start = str(self.path.parent if self.path else Path.home())
+        kinds = " ".join(f"*.{e}" for e in sorted(quickplay.PLAYABLE | playlist.LISTS))
+        files, _ = QFileDialog.getOpenFileNames(None, "Open videos and music", start, f"Videos and music ({kinds})")
+        if files:
+            self.open_paths(files, play=play)
+
+    def open_folder_dialog(self) -> None:
+        start = str(self.path.parent if self.path else Path.home())
+        folder = QFileDialog.getExistingDirectory(None, "Play a folder", start)
+        if folder:
+            self.open_paths([folder], play=True)
+
+    # ---- where a long file was left ----
+    def exact_position(self) -> float:
+        """The clock as reelport has it now (the frame on screen when paused); the label's guess if it can't say."""
+        try:
+            pos, _ = self.session.times()
+            return pos
+        except reelport.ReelportError:
+            return self.now_position()
+
+    def remember_place(self) -> None:
+        """Keeps where this file is (or forgets it: short, nearly done) in the settings, only when that changes."""
+        if self.path is None or self.error or self.duration <= 0:
+            return
+        pos = self.duration if self.state == reelport.State.ENDED else self.exact_position()
+        old = str(self.settings.value(resume.KEY, "") or "")
+        new = resume.remember(old, self.path, pos, self.duration)
+        if new != old:
+            if new:
+                self.settings.setValue(resume.KEY, new)
+            else:
+                self.settings.remove(resume.KEY)
+
+    # ---- chapters ----
+    def chapter_at(self, t: float) -> int:
+        """The chapter playing at t (-1 before the first)."""
+        i = -1
+        for k, c in enumerate(self.chapters):
+            if c.start <= t + 1e-6:
+                i = k
+        return i
+
+    def go_chapter(self, i: int) -> None:
+        if not 0 <= i < len(self.chapters):
+            return
+        c = self.chapters[i]
+        self.seek_to(c.start, exact=True)
+        self.notice(f"Chapter {i + 1} of {len(self.chapters)}: {c.title}" if c.title else
+                    f"Chapter {i + 1} of {len(self.chapters)}")
+
+    def next_chapter(self) -> None:
+        if not self.chapters:
+            self.notice("This file has no chapters")
+            return
+        pos = self.exact_position()
+        later = [k for k, c in enumerate(self.chapters) if c.start > pos + 0.01]
+        if later:
+            self.go_chapter(later[0])
+        else:
+            self.notice("This is the last chapter")
+
+    def prev_chapter(self) -> None:
+        if not self.chapters:
+            self.notice("This file has no chapters")
+            return
+        pos = self.exact_position()
+        i = self.chapter_at(pos)
+        if i >= 0 and pos - self.chapters[i].start > CHAPTER_BACK_S:
+            self.go_chapter(i)  # back to the start of this one
+        else:
+            self.go_chapter(max(0, i - 1))
+
+    def chapter_menu(self, m: QMenu | None = None) -> QMenu:
+        """The chapters (the one playing ticked); into `m` when given."""
+        m = m if m is not None else QMenu()
+        now = self.chapter_at(self.now_position())
+        for i, c in enumerate(self.chapters):
+            a = m.addAction(f"{clock(c.start)}   {c.title or f'Chapter {i + 1}'}")
+            a.setCheckable(True)
+            a.setChecked(i == now)
+            a.triggered.connect(lambda _=False, k=i: self.go_chapter(k))
+        return m
+
+    def show_chapter_menu(self) -> None:
+        if not self.chapters:
+            self.notice("This file has no chapters")
+            return
+        self._popup(self.chapter_menu(), self.bar.chapters)
+
+    # ---- speed ----
+    def set_speed(self, s: float) -> None:
+        s = min(max(round(s * 20) / 20, SPEEDS[0]), SPEEDS[-1])  # reelport's steps of 0.05
+        self.position, self.clock_at = self.now_position(), time.monotonic()
+        if not self._call(setattr, self.session, "speed", s):
+            return
+        self.speed = s
+        self.bar.speed.setText(speed_text(s))
+        self.bar.speed.updateGeometry()
+        self.notice(f"Speed {speed_text(s)}" + (" (pitch kept)" if s != 1.0 else ""))
+        self.update_time()
+        self.schedule_loop()
+
+    def faster(self) -> None:
+        self.set_speed(next((s for s in SPEEDS if s > self.speed + 1e-9), SPEEDS[-1]))
+
+    def slower(self) -> None:
+        self.set_speed(next((s for s in reversed(SPEEDS) if s < self.speed - 1e-9), SPEEDS[0]))
+
+    def speed_menu(self, m: QMenu | None = None) -> QMenu:
+        m = m if m is not None else QMenu()
+        for s in SPEEDS:
+            a = m.addAction(speed_text(s) + ("  (normal)" if s == 1.0 else ""))
+            a.setCheckable(True)
+            a.setChecked(abs(s - self.speed) < 1e-9)
+            a.triggered.connect(lambda _=False, v=s: self.set_speed(v))
+        return m
+
+    def show_speed_menu(self) -> None:
+        self._popup(self.speed_menu(), self.bar.speed)
+
+    # ---- the A-B loop ----
+    def press_loop(self) -> None:
+        """L: the first press sets the loop's start, the second its end (playing goes back to the start each time
+        it gets there), the third ends the loop."""
+        pos = self.exact_position()
+        if self.loop_a is None:
+            self.loop_a = pos
+            self.notice(f"Loop from {clock(pos)}: L again at its end")
+        elif self.loop_b is None:
+            if pos <= self.loop_a + 0.04:
+                self.notice("The loop's end must come after its start")
+                return
+            self.loop_b = pos
+            self.notice(f"Loop {clock(self.loop_a)} to {clock(pos)}")
+            self.seek_to(self.loop_a, exact=True)
+        else:
+            self.clear_loop()
+            return
+        self.bar.seekbar.set_loop(self.loop_a, self.loop_b)
+        self.schedule_loop()
+
+    def set_loop(self, a: float, b: float) -> None:
+        self.loop_a, self.loop_b = a, b
+        self.bar.seekbar.set_loop(a, b)
+        self.schedule_loop()
+
+    def clear_loop(self, quiet: bool = False) -> None:
+        had = self.loop_a is not None
+        self.loop_a = self.loop_b = None
+        self.looper.stop()
+        self.bar.seekbar.set_loop(None, None)
+        if had and not quiet:
+            self.notice("Loop off")
+
+    def schedule_loop(self) -> None:
+        """Sets the jump back for the moment the clock reaches B (reelport's ticks come only every 250 ms)."""
+        self.looper.stop()
+        if self.loop_b is None or self.state != reelport.State.PLAYING:
+            return
+        left = (self.loop_b - self.now_position()) / max(self.speed, 0.01)
+        self.looper.start(max(0, int(left * 1000)))
+
+    def check_loop(self) -> None:
+        if self.loop_a is None or self.loop_b is None or self.state != reelport.State.PLAYING:
+            return
+        pos = self.exact_position()
+        if pos >= self.loop_b - 0.002:
+            self.mark("loop back")
+            self.seek_to(self.loop_a, exact=True)
+        self.schedule_loop()
+
+    # ---- frames ----
+    def frame_step(self, n: int) -> None:
+        """One frame on (n = 1) or back (-1), paused; videos only."""
+        if self.sound_only or self.error:
+            self.notice("Frame steps are for videos")
+            return
+        if self._call(self.session.frame_step, n):
+            self.state = reelport.State.PAUSED
+            self.looper.stop()
+            QTimer.singleShot(120, self.read_position)
+            QTimer.singleShot(400, self.read_position)
+
+    def screenshots_folder(self) -> Path:
+        if self.shot_dir is not None:
+            return self.shot_dir
+        saved = self.settings.value("player/screenshots", "")
+        if saved:
+            return Path(str(saved))
+        pictures = QStandardPaths.writableLocation(QStandardPaths.PicturesLocation)
+        return Path(pictures) if pictures else Path.home()
+
+    def screenshot(self, wait: bool = False) -> Path | None:
+        """The frame on screen as a PNG at the video's own size, in the Pictures folder (written on a thread of its
+        own: a 4K PNG takes a moment). Returns where it goes."""
+        if self.sound_only or self.error or self.path is None:
+            self.notice("Screenshots are for videos")
+            return None
+        try:
+            w, h, data = self.session.snapshot()
+            pos = self.exact_position()
+        except reelport.ReelportError as exc:
+            self.notice(f"No screenshot: {exc.message}")
+            return None
+        folder = self.screenshots_folder()
+        target = folder / shot_name(self.path.stem, pos)
+        n = 2
+        while target.exists():
+            target = folder / f"{target.stem.rsplit(' (', 1)[0]} ({n}).png"
+            n += 1
+        img = QImage(data, w, h, w * 4, QImage.Format_RGB32).copy()  # BGRA octets: Qt's RGB32 on this machine
+
+        def write() -> None:
+            folder.mkdir(parents=True, exist_ok=True)
+            img.save(str(target), "PNG")
+        self.shot_thread = threading.Thread(target=write, name="screenshot", daemon=True)
+        self.shot_thread.start()
+        if wait:
+            self.shot_thread.join()
+        self.last_shot = target
+        self.notice(f"Saved {target.name} ({w} x {h}) in {folder.name}")
+        return target
+
+    # ---- the mini player ----
+    def toggle_mini(self) -> None:
+        self.set_mini(not self.mini)
+
+    def set_mini(self, on: bool) -> None:
+        """A small window of the video, always on top, in the corner of its screen; and back as it was."""
+        if on == self.mini:
+            return
+        if on and self.fullscreen:
+            self.set_fullscreen(False)
+            QTimer.singleShot(150, lambda: self.set_mini(True))
+            return
+        self.mini = on
+        if on:
+            self.set_list(False)
+        self.bar.set_mini(on, len(self.chapters) > 1)
+        if self.native:
+            if on:
+                r = wintypes.RECT()
+                user32.GetWindowRect(self.video, ctypes.byref(r))
+                self.normal_rect = (r.left, r.top, r.right - r.left, r.bottom - r.top)
+                x, y, w, h = self.mini_rect()
+                user32.SetWindowPos(self.video, HWND_TOPMOST, x, y, w, h, 0x0010)  # NOACTIVATE
+            else:
+                user32.SetWindowPos(self.video, -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # HWND_NOTOPMOST
+                if self.normal_rect:
+                    user32.SetWindowPos(self.video, None, *self.normal_rect, 0x0010 | 0x0004)
+            self.place()
+        self.notice("")  # no words: "Mini player" was cut to "Min...yer" in the mini bar, and the window says it
+
+    def mini_rect(self) -> tuple[int, int, int, int]:
+        """The mini player's outer rectangle: MINI_W wide (at the window's scale) with the video's shape, in the
+        bottom right of the work area of its screen."""
+        scale = self.scale()
+        aspect = 16 / 9
+        try:
+            for t in self.session.tracks():
+                if t.kind == reelport.TrackKind.VIDEO and t.width and t.height:
+                    aspect = t.width / t.height
+                    break
+        except reelport.ReelportError:
+            pass
+        r, c = wintypes.RECT(), wintypes.RECT()
+        user32.GetWindowRect(self.video, ctypes.byref(r))
+        user32.GetClientRect(self.video, ctypes.byref(c))
+        frame_w = (r.right - r.left) - c.right
+        frame_h = (r.bottom - r.top) - c.bottom
+        cw = round(MINI_W * scale)
+        ch = round(cw / aspect) if not self.sound_only else round(cw * 0.75)
+        info = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+        mon = user32.MonitorFromWindow(self.video, 2)  # MONITOR_DEFAULTTONEAREST
+        user32.GetMonitorInfoW(mon, ctypes.byref(info))
+        work = info.rcWork
+        gap = round(MARGIN * scale)
+        w, h = cw + frame_w, ch + frame_h
+        return work.right - gap - w, work.bottom - gap - h, w, h
+
+    # ---- the right-click menu ----
+    def menu(self) -> QMenu:
+        """Everything the player does, with its key."""
+        m = QMenu()
+
+        def add(menu: QMenu, text: str, key: str, f, enabled: bool = True, checked: bool | None = None) -> QAction:
+            a = menu.addAction(f"{text}\t{key}" if key else text)
+            a.triggered.connect(lambda _=False: f())
+            a.setEnabled(enabled)
+            if checked is not None:
+                a.setCheckable(True)
+                a.setChecked(checked)
+            return a
+        playing = self.state == reelport.State.PLAYING
+        video = not self.sound_only and not self.error
+        add(m, "Pause" if playing else "Play", "Space", self.toggle)
+        add(m, "Next file", "N", self.next_file, self.playlist.next_index() is not None)
+        add(m, "Previous file", "P", self.prev_file, self.playlist.prev_index() is not None)
+        m.addSeparator()
+        ch = m.addMenu("Chapters")
+        ch.setEnabled(bool(self.chapters))
+        if self.chapters:
+            add(ch, "Next chapter", "Page Down", self.next_chapter)
+            add(ch, "Previous chapter", "Page Up", self.prev_chapter)
+            ch.addSeparator()
+            self.chapter_menu(ch)
+        self.speed_menu(m.addMenu(f"Speed ({speed_text(self.speed)})"))
+        loop = ("A-B loop: set the start" if self.loop_a is None else "A-B loop: set the end" if self.loop_b is None
+                else "A-B loop: off")
+        add(m, loop, "L", self.press_loop)
+        add(m, "One frame on", ".", lambda: self.frame_step(1), video)
+        add(m, "One frame back", ",", lambda: self.frame_step(-1), video)
+        add(m, "Screenshot", "S", self.screenshot, video)
+        m.addSeparator()
+        add(m, "Playlist", "Ctrl+L", self.toggle_list, not self.mini, self.list_wanted)
+        add(m, "Mini player", "Ctrl+M", self.toggle_mini, checked=self.mini)
+        add(m, "Full screen", "F", self.toggle_fullscreen, checked=self.fullscreen)
+        m.addSeparator()
+        add(m, "Open files…", "Ctrl+O", self.open_files_dialog)
+        add(m, "Play a folder…", "Ctrl+Shift+O", self.open_folder_dialog)
+        add(m, "Open a playlist…", "", self.load_playlist)
+        add(m, "Save the playlist…", "Ctrl+S", self.save_playlist, bool(self.playlist.items))
+        return m
+
+    def show_menu(self, at: QPoint | None = None) -> None:
+        m = self.menu()
+        self._menus = [m]
+        m.popup(at if at is not None else QCursor.pos())
+
+    def _popup(self, m: QMenu, near: QWidget | None) -> None:
+        """A menu above a button of the bar (or at the pointer when the bar is away)."""
+        self._menus = [m]
+        if near is not None and near.isVisible():
+            at = near.mapToGlobal(QPoint(0, 0))
+            m.popup(QPoint(at.x(), at.y() - m.sizeHint().height() - 4))
+        else:
+            m.popup(QCursor.pos())
+
     # ---- reelport's events ----
     def on_event(self, ev: reelport.Event) -> None:
         kind = ev.kind
         if kind == reelport.EventKind.TICK:
             self.position, self.duration = ev.a, ev.b or self.duration
+            self.clock_at = time.monotonic()
             self.update_time()
+            self.schedule_loop()
         elif kind == reelport.EventKind.STATE:
             st = reelport.State(ev.code)
+            if st == reelport.State.CLOSED:
+                self.finish()  # where the file was left is read before anything changes
+                self.state = st
+                return
             self.state = st
             if ev.b:
                 self.duration = ev.b
             self.position = ev.a
-            if st == reelport.State.CLOSED:
-                self.finish()
-                return
+            self.clock_at = time.monotonic()
             self.bar.play.icon = "pause" if st == reelport.State.PLAYING else "play"
             self.bar.play.setToolTip("Pause (Space)" if st == reelport.State.PLAYING else "Play (Space)")
             self.bar.play.update()
             self.update_time()
+            self.schedule_loop()
+            if st == reelport.State.ENDED:
+                self.remember_place()
+                if self.playlist.next_index() is not None:
+                    QTimer.singleShot(0, self.next_file)
             if st != reelport.State.PLAYING:
                 self.show_controls()
         elif kind == reelport.EventKind.ERROR:
@@ -952,8 +1763,10 @@ class Player(QObject):
                 self.error_text = ev.text
         elif kind == reelport.EventKind.TRACKS:
             self.set_title()
+            if not self.chapters:
+                self.read_chapters()
         elif kind == reelport.EventKind.HANDOVER:
-            self.open_file(ev.text)
+            self.handed_over(ev.text)
             self.focus_video()
         elif kind == reelport.EventKind.INPUT:
             self.on_input(ev)
@@ -970,6 +1783,8 @@ class Player(QObject):
             self.activity()
         elif code == reelport.Input.WHEEL:
             self.change_volume(VOLUME_STEP * ev.a)
+        elif code == reelport.Input.MENU:
+            self.show_menu()
         elif code == reelport.Input.DROP:
             self._drops.append(ev.text)
             QTimer.singleShot(0, self._take_drops)  # the files of one drop come as several events
@@ -986,10 +1801,11 @@ class Player(QObject):
             self.open_dropped(files)
 
     def key(self, vk: int, mods: int = 0) -> None:
-        """A key pressed in the video window (Space is reelport's own)."""
+        """A key pressed in the video window (Space is reelport's own). KEYS lists them."""
         self.activity()
+        ctrl = bool(mods & CTRL)
         if vk in (VK_LEFT, VK_RIGHT):
-            step = SEEK_BIG if mods & CTRL else SEEK_STEP
+            step = SEEK_BIG if ctrl else SEEK_STEP
             self.seek_by(step if vk == VK_RIGHT else -step)
         elif vk in (VK_UP, VK_DOWN):
             self.change_volume(VOLUME_STEP if vk == VK_UP else -VOLUME_STEP)
@@ -997,12 +1813,48 @@ class Player(QObject):
             self.toggle_fullscreen()
         elif vk == VK_ESCAPE and self.fullscreen:
             self.set_fullscreen(False)
+        elif vk == VK_ESCAPE and self.mini:
+            self.set_mini(False)
+        elif vk == VK_M and ctrl:
+            self.toggle_mini()
         elif vk == VK_M:
             self.toggle_mute()
+        elif vk == VK_L and ctrl:
+            self.toggle_list()
+        elif vk == VK_L:
+            self.press_loop()
+        elif vk == VK_O and ctrl and mods & SHIFT:
+            self.open_folder_dialog()
+        elif vk == VK_O and ctrl:
+            self.open_files_dialog()
+        elif vk == VK_S and ctrl:
+            self.save_playlist()
+        elif vk == VK_S:
+            self.screenshot()
         elif vk == VK_HOME:
             self.seek_to(0.0, exact=True)
         elif vk == VK_PLAY_PAUSE:
             self.toggle()
+        elif vk in (VK_N, VK_MEDIA_NEXT):
+            self.next_file()
+        elif vk in (VK_P, VK_MEDIA_PREV):
+            self.prev_file()
+        elif vk == VK_NEXT:
+            self.next_chapter()
+        elif vk == VK_PRIOR:
+            self.prev_chapter()
+        elif vk == VK_C:
+            self.show_chapter_menu()
+        elif vk == VK_CLOSE:
+            self.faster()
+        elif vk == VK_OPEN:
+            self.slower()
+        elif vk in (VK_EQUALS, VK_BACK):
+            self.set_speed(1.0)
+        elif vk == VK_PERIOD:
+            self.frame_step(1)
+        elif vk == VK_COMMA:
+            self.frame_step(-1)
 
     # ---- what the controls do ----
     def _call(self, f, *args) -> bool:
@@ -1024,13 +1876,14 @@ class Player(QObject):
             seconds = min(max(seconds, 0.0), self.duration)
         if self._call(self.session.seek, max(0.0, seconds), exact):
             self.position = seconds
+            self.clock_at = time.monotonic()
             self.update_time()
             # paused, there's no tick to bring the time: read it once the seek has landed
             QTimer.singleShot(150, self.read_position)
 
     def seek_by(self, delta: float) -> None:
         now = time.monotonic()
-        base = self.pending[0] if self.pending and now - self.pending[1] < 0.6 else self.position
+        base = self.pending[0] if self.pending and now - self.pending[1] < 0.6 else self.now_position()
         target = min(max(base + delta, 0.0), self.duration or base + delta)
         self.pending = (target, now)
         self.seek_to(target)
@@ -1038,6 +1891,7 @@ class Player(QObject):
     def scrub(self, seconds: float) -> None:
         now = time.monotonic()
         self.position = seconds
+        self.clock_at = now
         self.update_time()
         if now - self.last_scrub >= SCRUB_MS / 1000:
             self.last_scrub = now
@@ -1049,11 +1903,28 @@ class Player(QObject):
             self.duration = d or self.duration
         except reelport.ReelportError:
             return
+        self.clock_at = time.monotonic()
         self.update_time()
+        self.schedule_loop()
+
+    def now_position(self) -> float:
+        """The clock now: the last position reelport gave, run on at the speed while playing (its ticks are 250 ms
+        apart), never past the end or more than a second past the last tick."""
+        if self.state != reelport.State.PLAYING:
+            return self.position
+        ran = min(max(time.monotonic() - self.clock_at, 0.0), 1.0) * self.speed
+        t = self.position + ran
+        return min(t, self.duration) if self.duration > 0 else t
 
     def update_time(self) -> None:
-        self.bar.seekbar.set_times(self.position, self.duration)
-        self.bar.set_time_text(f"{clock(self.position)} / {clock(self.duration)}")
+        """The time line and the time; while playing, the label turns again the moment the next second starts."""
+        t = self.now_position()
+        self.bar.seekbar.set_times(t, self.duration)
+        self.bar.set_time_text(f"{clock(t)} / {clock(self.duration)}")
+        self.second.stop()
+        if self.state == reelport.State.PLAYING and not self.done:
+            left = (math.floor(t) + 1 - t) / max(self.speed, 0.01)
+            self.second.start(max(1, int(left * 1000) + 2))
 
     def read_sound(self) -> None:
         try:
@@ -1094,6 +1965,8 @@ class Player(QObject):
         self.settings.setValue("player/muted", int(self.muted))
 
     def set_fullscreen(self, on: bool) -> None:
+        if on and self.mini:
+            self.set_mini(False)
         self._call(setattr, self.session, "fullscreen", on)
         if not self.native:  # no window events offscreen: say it ourselves
             self.fullscreen = on
@@ -1134,9 +2007,12 @@ def _restyle(app: QApplication) -> None:
             c.update()
 
 
-def main(start: quickplay.Start | None = None, path: str = "") -> int:
-    """The player for one file: started by gui_entry.py (start: reelport is already playing it) or from the
-    command line (`latheport play FILE`). Returns the exit code."""
+def main(start: quickplay.Start | None = None, path: str = "", paths: list[str] | None = None) -> int:
+    """The player: started by gui_entry.py (start: reelport is already playing the first file) or from the
+    command line (`latheport play FILE...`: files, folders and playlists, `paths`). Returns the exit code."""
+    if start is None and paths:
+        start = quickplay.start_list(paths) or quickplay.Start(os.path.abspath(paths[0]), error="There's no video or "
+                                                                "music file in what was opened.")
     if start is None:
         start = quickplay.start(path) or quickplay.Start(os.path.abspath(path), error="Latheport plays video and "
                                                          "music files; this one isn't either.")
@@ -1153,7 +2029,7 @@ def main(start: quickplay.Start | None = None, path: str = "") -> int:
     if session is None:  # nothing playing: an empty window of reelport's, to say why in
         session = reelport.Player(None, accept_handover=True, host_input=True)
     session.mark("Qt attached")
-    player = Player(session, start.path, error=error)
+    player = Player(session, start.path, error=error, items=start.items, resumed=start.resumed)
     player.closed.connect(app.quit)
     code = app.exec()
     player.unhook()

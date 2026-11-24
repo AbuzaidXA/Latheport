@@ -447,17 +447,27 @@ def test_a_file_reelport_refuses_says_why_in_the_window(app, tmp_path, settings)
 
 @needs_reelport
 @needs("ffmpeg")
-def test_drops_play_the_next_file_or_say_why(app, samples, settings, tmp_path):
+def test_drops_add_to_the_playlist_or_say_why(app, samples, settings, tmp_path):
+    """Stage 7b: a drop adds its files to the playlist (the film playing goes on); a drop of nothing playable is a
+    notice while something plays, and the message panel when nothing does."""
     txt = tmp_path / "notes.txt"
     txt.write_text("x")
-    p, session = open_player(app, samples("mp4"), settings)
+    video = samples("mp4")
+    p, session = open_player(app, video, settings)
     try:
         assert pump(app, lambda: p.state == rp.State.PLAYING)
         p.open_dropped([str(txt)])
+        assert not p.error and p.bar.notice_text == "notes.txt isn't a video or music file"
+        assert p.state == rp.State.PLAYING
+        p.on_input(rp.Event(rp.EventKind.INPUT, rp.Input.DROP, 0, 0, str(video)))
+        assert pump(app, lambda: len(p.playlist) == 2)
+        assert p.playlist.index == 0 and p.bar.next.isVisible() and p.bar.notice_text.startswith("Added 1 file")
+        # the control: with nothing playing (a message up), the dropped file plays at once
+        p.open_file(str(txt))
         assert p.panel.title == "Not something to play" and p.error
-        p.on_input(rp.Event(rp.EventKind.INPUT, rp.Input.DROP, 0, 0, str(samples("mp4"))))
+        p.on_input(rp.Event(rp.EventKind.INPUT, rp.Input.DROP, 0, 0, str(video)))
         assert pump(app, lambda: p.state == rp.State.PLAYING and not p.error)
-        assert not p.panel.isVisible()
+        assert not p.panel.isVisible() and p.playlist.index == 2
     finally:
         close_player(app, p, session)
 

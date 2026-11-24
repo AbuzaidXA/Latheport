@@ -12,6 +12,16 @@ if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
 
         sys.exit(_player(_started))
 
+if len(sys.argv) > 2 and sys.argv[1] == "--play":
+    # Several files, a folder or a playlist for the player (`latheport play A B C`): the first plays as above, the
+    # rest follow in its playlist.
+    from latheport.quickplay import start_list as _startlist
+
+    _started = _startlist(sys.argv[2:])
+    from latheport.player import main as _player
+
+    sys.exit(_player(_started, paths=sys.argv[2:]))
+
 if len(sys.argv) > 1 and sys.argv[1] == "--cli":
     # started by latheport-cli.exe (packaging/launcher): take its console, so Ctrl+C reaches
     # this program too; output goes to the handles it passed on (its console, a pipe or a file)
