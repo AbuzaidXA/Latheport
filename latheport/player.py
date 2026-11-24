@@ -18,7 +18,11 @@ PNG at the video's own size, a mini player, and a right-click menu that reaches 
 Stage 7d: a song without a cover shows a visualizer (bars: the spectrum; levels: a meter a channel) where the cover
 would be, drawn by reelport on the graphics card into a window of the panel's (VisualView) from the sound being
 played, in the theme's colours. "player/visualizer" in the settings picks it ("bars", the default, "levels" or
-"off": the note). The right-click menu and the main window's menu change it."""
+"off": the note). The right-click menu and the main window's menu change it.
+
+Pick a colour (M9): I (or the right-click menu) pauses and turns the pointer into an eyedropper over the picture: the
+colour and the pixel of the frame itself under it show in the bar, and a click keeps it in Pick a colour's history
+(picker/history.py, shared with the main window), copied as Settings says. Esc or a right click puts it away."""
 
 from __future__ import annotations
 
@@ -95,6 +99,7 @@ VK_BACK, VK_RETURN, VK_ESCAPE, VK_END, VK_HOME = 0x08, 0x0D, 0x1B, 0x23, 0x24
 VK_PRIOR, VK_NEXT = 0x21, 0x22  # Page Up, Page Down
 VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN = 0x25, 0x26, 0x27, 0x28
 VK_C, VK_F, VK_L, VK_M, VK_N, VK_O, VK_P, VK_S = 0x43, 0x46, 0x4C, 0x4D, 0x4E, 0x4F, 0x50, 0x53
+VK_I = 0x49
 VK_PLAY_PAUSE, VK_MEDIA_NEXT, VK_MEDIA_PREV = 0xB3, 0xB0, 0xB1
 VK_EQUALS, VK_COMMA, VK_PERIOD, VK_OPEN, VK_CLOSE = 0xBB, 0xBC, 0xBE, 0xDB, 0xDD  # = , . [ ]
 SHIFT, CTRL, ALT = 1, 2, 4
@@ -115,6 +120,7 @@ KEYS = [
     ("L", "A-B loop: start, end, off"),
     (". ,", "One frame on or back (pauses)"),
     ("S", "Screenshot of the frame (PNG, the video's own size)"),
+    ("I", "Pick a colour from the picture (pauses; Esc puts the eyedropper away)"),
     ("Ctrl+L", "Playlist"),
     ("Ctrl+M", "Mini player (small, always on top)"),
     ("Ctrl+O", "Open files"),
@@ -550,6 +556,45 @@ class Floating(QWidget):
             self.player.open_dropped(files)
 
 
+class Dropper(Floating):
+    """The eyedropper: an all but invisible window over the video while picking a colour from the paused frame.
+    It takes the clicks and the pointer's moves; the keys stay with the video window (Esc comes through key())."""
+
+    def __init__(self):
+        super().__init__(translucent=True)
+        self.setObjectName("playerDropper")
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CrossCursor)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode_Source)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 1))  # 1 in 255: still takes the clicks, shows nothing
+        p.end()
+
+    def _client(self, e) -> tuple[float, float]:
+        dpr = self.devicePixelRatioF()
+        return e.position().x() * dpr, e.position().y() * dpr
+
+    def mouseMoveEvent(self, e) -> None:
+        if self.player:
+            self.player.dropper_at(*self._client(e))
+
+    def mousePressEvent(self, e) -> None:
+        if not self.player:
+            return
+        if e.button() == Qt.LeftButton:
+            self.player.dropper_pick(*self._client(e))
+        else:
+            self.player.stop_dropper()
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        pass
+
+    def contextMenuEvent(self, e) -> None:
+        pass
+
+
 class Bar(Floating):
     """The controls: the time line on top; play, the time, the name, the volume, Convert..., Edit... and full
     screen under it. A rounded card in the theme's surface colour, slightly see-through."""
@@ -950,6 +995,26 @@ def layout(rect: tuple[int, int, int, int], scale: float) -> tuple[tuple[int, in
     return (x + (w - bw) // 2, y + h - margin - bh, bw, bh), (x, y, w, h)
 
 
+def picture_rect(cw: int, ch: int, fw: int, fh: int) -> tuple[int, int, int, int]:
+    """Where a fw x fh frame shows in a cw x ch client area: as large as fits, its shape kept, centred (bars on two
+    sides). (x, y, w, h) in the client's pixels."""
+    if fw <= 0 or fh <= 0 or cw <= 0 or ch <= 0:
+        return 0, 0, 0, 0
+    if cw * fh >= ch * fw:  # the window is wider than the picture: bars left and right
+        w, h = round(ch * fw / fh), ch
+    else:
+        w, h = cw, round(cw * fh / fw)
+    return (cw - w) // 2, (ch - h) // 2, w, h
+
+
+def frame_pixel(px: float, py: float, rect: tuple[int, int, int, int], fw: int, fh: int) -> tuple[int, int] | None:
+    """The frame's pixel under client pixel (px, py), or None on the bars."""
+    x, y, w, h = rect
+    if w <= 0 or h <= 0 or not (x <= px < x + w and y <= py < y + h):
+        return None
+    return min(fw - 1, int((px - x) * fw / w)), min(fh - 1, int((py - y) * fh / h))
+
+
 def list_layout(rect: tuple[int, int, int, int], scale: float) -> tuple[int, int, int, int]:
     """The playlist panel's rectangle: down the right of the video, above the bar, LIST_W wide (at most 45% of it)."""
     x, y, w, h = rect
@@ -1014,6 +1079,9 @@ class Player(QObject):
         self.last_shot: Path | None = None
         self.shot_thread: threading.Thread | None = None
         self._menus: list[QMenu] = []  # the menu on screen, kept alive while it is
+        self.dropper: Dropper | None = None  # the eyedropper, while picking a colour from the frame
+        self.drop_frame: QImage | None = None  # the paused frame it picks from, at the video's own size
+        self.last_pick = None  # the eyedropper's last pick (picker.history.Pick)
         self.title = ""
         self.remote_server = None  # answers the notification area's menu (instance.player_server)
         start = [Path(p) for p in items] if items else ([self.path] if self.path is not None else [])
@@ -1293,6 +1361,7 @@ class Player(QObject):
         self.second.stop()
         self.looper.stop()
         self.unhook()
+        self.stop_dropper()
         self.session.on_event(None)
         if self.visual_attached:  # reelport stops drawing before the window it draws into can go
             self.visual_attached = False
@@ -1744,6 +1813,84 @@ class Player(QObject):
         self.notice(f"Saved {target.name} ({w} x {h}) in {folder.name}")
         return target
 
+    # ---- Pick a colour: the eyedropper ----
+    def start_dropper(self) -> bool:
+        """Pauses and lays the eyedropper over the picture. The colour comes from the frame itself (reelport's
+        snapshot, at the video's own size), not from the screen, so scaling never changes it."""
+        if self.sound_only or self.error or self.path is None or not self.native:
+            self.notice("The eyedropper is for videos")
+            return False
+        if self.state == reelport.State.PLAYING:
+            self.toggle()
+        try:
+            w, h, data = self.session.snapshot()
+        except reelport.ReelportError as exc:
+            self.notice(f"No eyedropper: {exc.message}")
+            return False
+        self.drop_frame = QImage(data, w, h, w * 4, QImage.Format_RGB32).copy()
+        if self.dropper is None:
+            self.dropper = Dropper()
+            self.dropper.player = self
+            self.dropper.own(self.video)
+        rect = self.client_rect()
+        if rect is not None:
+            self.dropper.show()
+            user32.SetWindowPos(int(self.dropper.winId()), None, *rect, 0x0010 | 0x0004)
+            self.restack()
+            user32.SetWindowPos(int(self.dropper.winId()), int(self.bar.winId()), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        self.notice("Click the picture to pick its colour (Esc puts the eyedropper away)")
+        return True
+
+    def stop_dropper(self) -> None:
+        if self.dropper is not None:
+            self.dropper.hide()
+            self.dropper.deleteLater()
+            self.dropper = None
+        self.drop_frame = None
+
+    def dropper_pixel(self, cx: float, cy: float) -> tuple[int, int, tuple[int, int, int]] | None:
+        """The frame's pixel (x, y, rgb) under client pixel (cx, cy) of the video window, or None on the bars."""
+        img = self.drop_frame
+        rect = self.client_rect()
+        if img is None or rect is None:
+            return None
+        at = frame_pixel(cx, cy, picture_rect(rect[2], rect[3], img.width(), img.height()), img.width(), img.height())
+        if at is None:
+            return None
+        c = img.pixelColor(*at)
+        return at[0], at[1], (c.red(), c.green(), c.blue())
+
+    def dropper_at(self, cx: float, cy: float) -> None:
+        got = self.dropper_pixel(cx, cy)
+        if got is None:
+            self.bar.set_notice("Over the picture to pick a colour (Esc puts the eyedropper away)")
+        else:
+            x, y, rgb = got
+            self.bar.set_notice("#{:02X}{:02X}{:02X}".format(*rgb) + f" at {x}, {y} of the frame · click to pick it")
+        self.notice_timer.start(NOTICE_MS * 4)
+        self.show_controls(restart=False)
+
+    def dropper_pick(self, cx: float, cy: float):
+        """Keeps the pixel under the eyedropper in the history and copies it; returns the Pick, or None."""
+        got = self.dropper_pixel(cx, cy)
+        if got is None or self.path is None:
+            return None
+        x, y, rgb = got
+        from .picker import COPY_DEFAULT, COPY_KEY, copy_text
+        from .picker.history import VIDEO, History, Pick
+        pick = Pick(rgb, VIDEO, x, y, place=f"{self.path.name} at {clock(self.exact_position())}")
+        try:
+            pick = History().add(pick)
+        except Exception as exc:  # noqa: BLE001 - a locked or unwritable history: the pick is still copied
+            self.notice(f"Not kept in the history: {exc}")
+        self.last_pick = pick
+        text = copy_text(pick, str(self.settings.value(COPY_KEY, COPY_DEFAULT) or COPY_DEFAULT))
+        if text:
+            QGuiApplication.clipboard().setText(text)
+        self.stop_dropper()
+        self.notice(f"Picked {pick.hex} at {x}, {y} of the frame" + (f", copied {text}" if text else ""))
+        return pick
+
     # ---- the mini player ----
     def toggle_mini(self) -> None:
         self.set_mini(not self.mini)
@@ -1834,6 +1981,7 @@ class Player(QObject):
         add(m, "One frame on", ".", lambda: self.frame_step(1), video)
         add(m, "One frame back", ",", lambda: self.frame_step(-1), video)
         add(m, "Screenshot", "S", self.screenshot, video)
+        add(m, "Pick a colour from the picture", "I", self.start_dropper, video)
         m.addSeparator()
         add(m, "Playlist", "Ctrl+L", self.toggle_list, not self.mini, self.list_wanted)
         add(m, "Mini player", "Ctrl+M", self.toggle_mini, checked=self.mini)
@@ -1936,6 +2084,9 @@ class Player(QObject):
         """A key pressed in the video window (Space is reelport's own). KEYS lists them."""
         self.activity()
         ctrl = bool(mods & CTRL)
+        if self.dropper is not None and vk == VK_ESCAPE:
+            self.stop_dropper()
+            return
         if vk in (VK_LEFT, VK_RIGHT):
             step = SEEK_BIG if ctrl else SEEK_STEP
             self.seek_by(step if vk == VK_RIGHT else -step)
@@ -1963,6 +2114,8 @@ class Player(QObject):
             self.save_playlist()
         elif vk == VK_S:
             self.screenshot()
+        elif vk == VK_I and not ctrl:
+            self.start_dropper()
         elif vk == VK_HOME:
             self.seek_to(0.0, exact=True)
         elif vk == VK_PLAY_PAUSE:

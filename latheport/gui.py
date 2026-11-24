@@ -106,6 +106,7 @@ from .instance import (
     listen,
     parse_message,
 )
+from .picker import Picker
 from .quickplay import VISUAL_KEY, VISUALS, playable
 from .settings import KEEP_KEY, SettingsDialog
 from .theme import THEME, apply_theme, restyle
@@ -1964,6 +1965,10 @@ class Window(Frameless, QWidget):
         self.queue_timer.setInterval(200)
         self.queue_timer.timeout.connect(self.next_in_queue)
         self.tray = TrayIcon(self)  # the notification-area icon (tray.py), shown when Latheport is kept there
+        me = weakref.ref(self)  # the picker lives as long as the window, and must not keep a closed one alive
+        # Pick a colour (picker/): its shortcut is taken by run(), never by a window made in the tests
+        self.colour_picker = Picker(self.settings, open_settings=lambda: me() is not None and me().show_settings(
+            raise_window=True))
         self.ask_keep = False  # ask about the notification area on the first close (the real app: run())
         self.run_key = startup.RUN_KEY  # where Start with Windows is written (tests use a key of their own)
         self.settings_dialog: SettingsDialog | None = None
@@ -2051,6 +2056,7 @@ class Window(Frameless, QWidget):
         # the switches that were here (right-click menu, Start menu, default player, visualizer, updates) are in
         # Settings now, with the notification area and Start with Windows
         menu.addAction("Settings…", self.show_settings)
+        menu.addAction("Pick a colour…", self.show_colour_picker)
         menu.addAction("Watch folders…", self.show_watch)
         menu.addAction("Engines…", self.show_engines)
         menu.addSeparator()
@@ -2830,6 +2836,10 @@ class Window(Frameless, QWidget):
         dialog.activateWindow()
         return dialog
 
+    def show_colour_picker(self) -> None:
+        """☰ → Pick a colour: its window (a bound method, not a lambda: the menu must not keep a closed window)."""
+        self.colour_picker.show_window()
+
     def open_from_tray(self) -> None:
         """Open file... in the icon's menu: what's picked plays or opens as a double-click would (open_paths)."""
         files, _ = QFileDialog.getOpenFileNames(None, "Open with Latheport")
@@ -3476,10 +3486,12 @@ def run(files: list[str], mode: str, lock, after_update: dict | None = None) -> 
     if here is not None:  # downloads and unpacked updates for this version or older, left from before
         QTimer.singleShot(3000, lambda: selfupdate.tidy(here, __version__))
     win.start_watching()
+    win.colour_picker.apply_shortcut()  # Pick a colour's shortcut anywhere (Win+Alt+C unless Settings says otherwise)
     QTimer.singleShot(4000, win.check_updates)  # after the window is up, never in its way
     win.update_timer.start()  # and again each day it stays open
     code = app.exec()
     win.tray.hide()  # the icon goes with the process (left there, it would stay until the pointer passed over it)
+    win.colour_picker.release()  # the shortcut is Windows-wide: given back
     if isinstance(win.job, Job) and win.job.isRunning():  # quit some other way mid-job: stop it first
         win.job.cancel()
         win.job.wait()

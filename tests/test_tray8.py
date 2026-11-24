@@ -145,16 +145,16 @@ PLAYING = {"pid": 1, "file": r"C:\v\film.mkv", "title": "Film", "playing": True,
 
 
 def test_the_menu_with_nothing_playing_and_nothing_recent():
-    assert shown(FakeApp()) == ["Open Latheport", "Open file…", "-", "Watch folders…", "Settings…",
+    assert shown(FakeApp()) == ["Open Latheport", "Open file…", "-", "Pick a colour", "Watch folders…", "Settings…",
                                 "Check for updates", "About Latheport", "-", "Quit Latheport"]
 
 
 def test_features_of_later_milestones_are_hidden(monkeypatch):
-    """Open web address (network streams), Open disc (discs) and Pick a colour are in the menu, hidden until they
-    exist: the control shows them once switched on."""
+    """Open web address (network streams) and Open disc (discs) are in the menu, hidden until they exist: the
+    control shows them once switched on. Pick a colour is there since M9 (test_picker9)."""
     base = shown(FakeApp())
-    assert not {"Open web address…", "Open disc…", "Pick a colour"} & set(base)
-    for flag, text in (("WEB_ADDRESS", "Open web address…"), ("DISC", "Open disc…"), ("PICK_COLOUR", "Pick a colour")):
+    assert not {"Open web address…", "Open disc…"} & set(base)
+    for flag, text in (("WEB_ADDRESS", "Open web address…"), ("DISC", "Open disc…")):
         monkeypatch.setattr(tray, flag, True)
         assert text in shown(FakeApp())
         monkeypatch.setattr(tray, flag, False)
@@ -415,7 +415,8 @@ def test_the_menu_button_has_settings_and_no_switches(window):
     from PySide6.QtWidgets import QToolButton
     btn = next(b for b in window.findChildren(QToolButton) if b.menu() is not None)
     texts = [a.text() for a in btn.menu().actions() if a.text()]
-    assert texts == ["Settings…", "Watch folders…", "Engines…", "Help and chat on Discord", "About Latheport"]
+    assert texts == ["Settings…", "Pick a colour…", "Watch folders…", "Engines…", "Help and chat on Discord",
+                     "About Latheport"]
 
 
 @pytest.mark.parametrize("dark", [False, True])

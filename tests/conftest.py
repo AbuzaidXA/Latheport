@@ -14,6 +14,8 @@ TEST_MODELS = Path(os.environ.get("LATHEPORT_TEST_MODELS") or Path(tempfile.gett
 
 def pytest_addoption(parser):
     parser.addoption("--e2e", action="store_true", help="convert every sample to every format it can reach")
+    parser.addoption("--screen", action="store_true", help="Pick a colour on the real screen: full-screen test "
+                     "windows, the pointer moved and clicked (tests/screen_accuracy.py)")
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +24,24 @@ def no_installs(monkeypatch):
     def refuse(key, log=None):
         raise AssertionError(f"test tried to install {key}")
     monkeypatch.setattr(engines, "install", refuse)
+
+
+@pytest.fixture(autouse=True)
+def qt_freed_on_qts_thread(request):
+    """A test with Qt windows (the app fixture) can leave them in reference cycles, which only Python's cycle
+    collector frees, and it runs on whichever thread happens to allocate then: a later test's server thread deleting
+    a window crashed the whole run. Collected here, after each such test, on Qt's own thread."""
+    yield
+    if "app" in request.fixturenames:
+        import gc
+        gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def no_real_colours(monkeypatch, tmp_path):
+    """Pick a colour's history and ChromaClick's old picks are files of each test's own, never the user's."""
+    monkeypatch.setenv("LATHEPORT_COLOURS", str(tmp_path / "colours.sqlite"))
+    monkeypatch.setenv("LATHEPORT_CHROMACLICK", str(tmp_path / "chromaclick-none" / "picks.sqlite"))
 
 
 @pytest.fixture(autouse=True)

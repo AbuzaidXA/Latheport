@@ -467,6 +467,10 @@ def main(argv: list[str] | None = None) -> int:
         if playable(argv[0]):  # `latheport film.mkv`: nothing to convert it to was asked, so it plays
             return cmd_play([Path(argv[0])])
 
+    if argv and argv[0] in ("colour", "color"):
+        from .picker.command import main as colour_main
+        return colour_main(argv[1:])
+
     if argv and argv[0] == "view":
         p = argparse.ArgumentParser(prog="latheport view", description="Show 3D models in a window")
         p.add_argument("files", nargs="+", help="3D models or CAD parts")
@@ -481,6 +485,7 @@ def main(argv: list[str] | None = None) -> int:
                                 epilog="Run 'latheport engines' to see installed conversion engines, "
                                        "'latheport view FILE' to look at a 3D model, "
                                        "'latheport play FILE' to play a video or song, "
+                                       "'latheport colour --pick' to pick a colour from the screen, "
                                        "'latheport defaults' to offer Latheport as a default player, or "
                                        "'latheport presets' for presets and settings.")
     p.add_argument("files", nargs="+", help="files or folders (wildcards ok)")

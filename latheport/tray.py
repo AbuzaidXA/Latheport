@@ -3,8 +3,9 @@ follow the dark or light theme, toasts with buttons).
 
 The menu is built fresh each time it opens (items()): Open Latheport (also what a click on the icon does), Open
 file, Recent, the player's controls while something plays (asked from the player's own process over
-instance.ask), Watch folders, Settings, Check for updates, About and Quit. Items whose feature isn't there yet are
-hidden: Open web address (network streams), Open disc (discs) and Pick a colour come with later milestones.
+instance.ask), Pick a colour (the overlay at once, picker/), Watch folders, Settings, Check for updates, About and
+Quit. Items whose feature isn't there yet are hidden: Open web address (network streams) and Open disc (discs) come
+with later milestones.
 
 puretech-tray runs menu actions and toast buttons on its own thread; everything that touches a window is handed
 to Qt's thread (TrayIcon.later). A failure in a watched folder shows a toast with buttons (Show Latheport, Open
@@ -32,7 +33,7 @@ NAME_CHARS = 60  # a longer file name or title is cut in the menu
 # Features of later milestones: their items are in the menu, hidden, until the feature exists.
 WEB_ADDRESS = False  # Open web address... (network streams, M13)
 DISC = False         # Open disc... (discs, M14)
-PICK_COLOUR = False  # Pick a colour (M9)
+PICK_COLOUR = sys.platform == "win32"  # Pick a colour (picker/ reads the screen through Windows)
 
 
 def menu_text(text: str, limit: int = NAME_CHARS) -> str:
@@ -217,8 +218,9 @@ class TrayIcon:
     def open_disc(self) -> None:  # hidden until discs (M14)
         self.later(self.win.from_tray)
 
-    def pick_colour(self) -> None:  # hidden until Pick a colour (M9)
-        self.later(self.win.from_tray)
+    def pick_colour(self) -> None:
+        """Straight to the overlay: the pick then shows in the Pick a colour window."""
+        self.later(lambda: self.win.colour_picker.pick())
 
     def open_recent(self, path: Path) -> None:
         self.later(lambda: self.win.open_paths([path]))
