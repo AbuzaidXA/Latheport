@@ -22,7 +22,9 @@ CONVERT_MARKER = "--convert"
 EXTRACT_MARKER = "--extract"
 VIEW_MARKER = "--view"
 EDIT_MARKER = "--edit"  # the player's Edit button: the main window with the file, then the editor
-MODES = {CONVERT_MARKER: "convert", EXTRACT_MARKER: "extract", VIEW_MARKER: "view", EDIT_MARKER: "edit"}
+TRAY_MARKER = "--tray"  # Start with Windows (startup.py): the notification area only, no window
+MODES = {CONVERT_MARKER: "convert", EXTRACT_MARKER: "extract", VIEW_MARKER: "view", EDIT_MARKER: "edit",
+         TRAY_MARKER: "tray"}
 WAIT_S = 15  # how long a launch waits for the open window to answer
 
 
@@ -71,6 +73,23 @@ def open_in_window(files: list[str], mode: str = "convert") -> bool:
     return True
 
 
+def open_in_player(files: list[str]) -> bool:
+    """Play these files as a double-click would: an open player takes one over (quickplay's hand-over), else a new
+    player starts; several play as a list. False when no process could be started."""
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, *files] if len(files) == 1 else [sys.executable, "--play", *files]
+    else:
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        cmd = [str(pythonw if pythonw.exists() else sys.executable), "-m", "latheport", "play", *files]
+    import subprocess
+    try:
+        subprocess.Popen(cmd, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
+
+
 def listen(server: QLocalServer, handle) -> None:
     """Call handle(message) for each message another Latheport process sends. A long file list
     can arrive in pieces, so each is handled once its sender hangs up."""
@@ -93,6 +112,74 @@ def listen(server: QLocalServer, handle) -> None:
         if conn.state() == QLocalSocket.UnconnectedState:  # it was over before we got here
             done()
     server.newConnection.connect(on_connection)
+
+
+# The player is a process of its own (quickplay.py, player.py). It answers on a channel of its own, so the
+# notification area's menu can show and drive what is playing: one command line in, one line back.
+PLAYER_SERVER = f"Latheport-player-{getpass.getuser()}"
+ASK_MS = 250  # how long the menu waits for the player's answer
+
+
+def ask(command: str, server: str = PLAYER_SERVER, wait_ms: int = ASK_MS) -> str | None:
+    """Send the open player one command (player.Player.remote) and return its answer; None when no player is open
+    or it didn't answer in time. Blocking calls only, so it works from a thread without an event loop (the
+    notification area's menu is evaluated on puretech-tray's own thread)."""
+    sock = QLocalSocket()
+    sock.connectToServer(server)
+    if not sock.waitForConnected(wait_ms):
+        return None
+    try:
+        sock.write((command.strip() + "\n").encode("utf-8"))
+        sock.waitForBytesWritten(wait_ms)
+        buf = bytearray()
+        deadline = time.monotonic() + wait_ms / 1000
+        while b"\n" not in buf:
+            left = int((deadline - time.monotonic()) * 1000)
+            if left <= 0:
+                break
+            got = sock.waitForReadyRead(left)
+            buf.extend(bytes(sock.readAll()))
+            if not got and sock.state() == QLocalSocket.UnconnectedState:
+                break
+        return buf.split(b"\n", 1)[0].decode("utf-8", "replace") if b"\n" in buf else None
+    finally:
+        sock.abort()
+
+
+def serve(server: QLocalServer, handle) -> None:
+    """Answer ask() on `server`: handle(command) returns the answer line (an exception answers nothing)."""
+    def on_connection():
+        while server.hasPendingConnections():
+            conn = server.nextPendingConnection()
+            buf = bytearray()
+
+            def read(conn=conn, buf=buf):
+                buf.extend(bytes(conn.readAll()))
+                if b"\n" not in buf or conn.property("answered"):
+                    return
+                conn.setProperty("answered", True)
+                line = buf.split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+                try:
+                    answer = str(handle(line) or "")
+                except Exception:  # noqa: BLE001 - the asking side gets no answer and moves on
+                    answer = ""
+                conn.write((answer.replace("\n", " ") + "\n").encode("utf-8"))
+                conn.flush()
+                conn.disconnectFromServer()
+            conn.readyRead.connect(read)
+            conn.disconnected.connect(conn.deleteLater)
+            read()
+    server.newConnection.connect(on_connection)
+
+
+def player_server(handle, name: str = PLAYER_SERVER) -> QLocalServer | None:
+    """The player's end of the channel (only this user can reach it); None when another player holds the name."""
+    server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    if not server.listen(name):
+        return None
+    serve(server, handle)
+    return server
 
 
 def main(argv: list[str] | None = None) -> int:

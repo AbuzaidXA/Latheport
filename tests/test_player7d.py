@@ -181,18 +181,19 @@ def test_the_right_click_menu_picks_the_visualizer(app, settings):
         p.finish()
 
 
-def test_the_main_windows_menu_sets_what_the_next_player_shows(app, tmp_path, monkeypatch):
+def test_the_settings_window_sets_what_the_next_player_shows(app, tmp_path, monkeypatch):
     from latheport import gui, player
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
     monkeypatch.setattr(gui, "QSettings", lambda *a: settings)
     win = gui.Window()
     try:
-        assert win.visual_menu.title() == "Music visualizer"
-        acts = win.visual_actions
-        assert [n for n, a in acts.items() if a.isChecked()] == ["bars"]
-        acts["off"].trigger()
+        box = win.show_settings()  # the main window's menu had it; Settings has it now
+        assert box.visual.currentData() == "bars"
+        assert [box.visual.itemData(i) for i in range(box.visual.count())] == ["bars", "levels", "off"]
+        box.visual.setCurrentIndex(box.visual.findData("off"))
         assert settings.value("player/visualizer") == "off"
-        assert [n for n, a in acts.items() if a.isChecked()] == ["off"]
+        box.close()
+        assert win.show_settings().visual.currentData() == "off"
         p = player.Player(SongSession(), "C:/nowhere/tune.flac", settings=settings)
         try:
             assert p.visual_name == "off" and not p.panel.visual_shown()

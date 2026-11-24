@@ -72,7 +72,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import cover, playlist, quickplay, resume, theme
+from . import cover, playlist, quickplay, recent, resume, theme
 
 SEEK_STEP = 5.0       # seconds an arrow key moves; with Ctrl, SEEK_BIG
 SEEK_BIG = 30.0
@@ -138,6 +138,8 @@ if user32 is not None:
     user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                     ctypes.c_int, wintypes.UINT]
     user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.GetDpiForWindow.argtypes = [wintypes.HWND]
     user32.GetDpiForWindow.restype = wintypes.UINT
@@ -1012,6 +1014,8 @@ class Player(QObject):
         self.last_shot: Path | None = None
         self.shot_thread: threading.Thread | None = None
         self._menus: list[QMenu] = []  # the menu on screen, kept alive while it is
+        self.title = ""
+        self.remote_server = None  # answers the notification area's menu (instance.player_server)
         start = [Path(p) for p in items] if items else ([self.path] if self.path is not None else [])
         self.playlist = playlist.Playlist(start, 0)
         self.visual_name = visual_choice(self.settings)
@@ -1324,6 +1328,8 @@ class Player(QObject):
         self.update_time()
         if self.path is not None:
             title, sub = describe(info, self.path)
+            self.title = title
+            recent.add(self.settings, self.path)
             self.bar.set_name(title if not sub else f"{title}  ·  {sub}")
             if self.sound_only:
                 data = cover.find(self.path)
@@ -2112,6 +2118,47 @@ class Player(QObject):
                 self._call(self.session.pause)
             open_in_window([str(self.path)], "edit")
 
+    # ---- the notification area's controls (instance.ask from Latheport's main process) ----
+    def status(self) -> dict:
+        """What the notification area's menu shows while something plays."""
+        return {"pid": os.getpid(), "file": str(self.path) if self.path is not None else "",
+                "title": self.title or (self.path.stem if self.path is not None else ""),
+                "playing": self.state == reelport.State.PLAYING, "paused": self.state == reelport.State.PAUSED,
+                "has_next": self.playlist.next_index() is not None, "has_prev": self.playlist.prev_index() is not None}
+
+    def remote(self, command: str) -> str:
+        """One command from the notification area: "status" answers a JSON line; "toggle", "next", "prev", "show"
+        and "close" act and answer "ok"."""
+        if command == "status":
+            import json
+            return json.dumps(self.status())
+        acts = {"toggle": self.toggle, "next": self.next_file, "prev": self.prev_file, "show": self.bring_to_front,
+                "close": self.close_window}
+        if command not in acts or self.done:
+            return "no"
+        acts[command]()
+        return "ok"
+
+    def bring_to_front(self) -> None:
+        """The tray asked (it allowed this process the foreground first): the player's window comes up."""
+        if self.native:
+            if user32.IsIconic(self.video):
+                user32.ShowWindow(wintypes.HWND(self.video), 9)  # SW_RESTORE
+            user32.SetForegroundWindow(self.video)
+
+    def close_window(self) -> None:
+        """Stop from the tray: the window closes as its own close button would close it (where a long file was left
+        is kept)."""
+        if self.native:
+            user32.PostMessageW(wintypes.HWND(self.video), 0x0010, 0, 0)  # WM_CLOSE
+        else:
+            self.finish()
+
+    def serve_remote(self) -> None:
+        """Start answering the notification area. QtNetwork loads here, after the first picture and the controls."""
+        from .instance import player_server
+        self.remote_server = player_server(self.remote)
+
 
 # ---------------------------------------------------------------- the program
 
@@ -2157,6 +2204,7 @@ def main(start: quickplay.Start | None = None, path: str = "", paths: list[str] 
     session.mark("Qt attached")
     player = Player(session, start.path, error=error, items=start.items, resumed=start.resumed)
     player.closed.connect(app.quit)
+    QTimer.singleShot(0, player.serve_remote)  # the notification area's controls, once the first frame is up
     code = app.exec()
     player.unhook()
     session.on_event(None)

@@ -314,18 +314,24 @@ def test_watched_folder_converts_into_converted(window, tmp_path, monkeypatch):
 
 
 def test_closing_while_watching_goes_to_the_notification_area_only_when_asked(window, tmp_path, monkeypatch):
-    from latheport import gui
+    from latheport import gui, tray
     folder = tmp_path / "inbox"
     folder.mkdir()
     window.set_watch_list([{"folder": str(folder), "target": "pdf"}])
-    monkeypatch.setattr(gui.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    monkeypatch.setattr(gui, "tray_available", lambda: True)
+    monkeypatch.setattr(tray.TrayIcon, "show", lambda self: setattr(self, "shown", True))
+    monkeypatch.setattr(tray.TrayIcon, "visible", property(lambda self: getattr(self, "shown", False)))
+    monkeypatch.setattr(tray.TrayIcon, "hide", lambda self: setattr(self, "shown", False))
     window.show()
-    assert not window._to_tray()  # off by default
-    window.settings.setValue("watch/tray", "true")
-    assert window._to_tray()
-    assert not window.isVisible() and window.tray is not None
-    window._quit_from_tray()
-    assert window.quitting
+    window.close()  # off by default (and the tests' window asks nothing): it closes
+    assert not window.isVisible() and not window.tray.visible
+    window.show()
+    gui.WatchDialog(window).tray.setChecked(True)  # the same choice as Settings' "Keep Latheport..."
+    assert window.settings.value("tray/keep") == "true" and window.tray.visible
+    window.close()
+    assert not window.isVisible() and window.tray.visible
+    window.quit_from_tray()
+    assert window.quitting and not window.tray.visible
 
 
 def test_update_link_shows_and_the_check_can_be_turned_off(window, monkeypatch):
@@ -348,7 +354,7 @@ def test_update_link_shows_and_the_check_can_be_turned_off(window, monkeypatch):
     window.update_job = None
     window.check_updates(now=10 * updates.EVERY_S + 60)  # asked already today
     assert len(asked) == 1
-    window.update_action.setChecked(False)
+    window.show_settings().updates.setChecked(False)  # in Settings now
     assert not window.update_bar.isVisibleTo(window)
     window.check_updates(now=20 * updates.EVERY_S)
     assert len(asked) == 1

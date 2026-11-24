@@ -204,15 +204,15 @@ def test_menu_offers_latheport_and_opens_windows_page(root, monkeypatch, tmp_pat
     monkeypatch.setattr(defaults, "open_settings", lambda: opened.append(defaults.SETTINGS_URI))
     win = gui.Window()
     try:
-        win._refresh_ctx_label()
-        assert not win.undefault_action.isVisible()  # nothing to remove yet
-        win.choose_default_player()
+        box = win.show_settings()  # the buttons are in Settings now
+        box.show()
+        assert not box.undefault_btn.isVisible()  # nothing to remove yet
+        box.default_btn.click()
         assert defaults.problems() == [] and opened == ["ms-settings:defaultapps?registeredAppUser=Latheport"]
-        win._refresh_ctx_label()
-        assert win.undefault_action.isVisible()
-        win.remove_default_player()
+        assert box.undefault_btn.isVisible()
+        box.undefault_btn.click()
         assert defaults.leftovers() == []
-        win._refresh_ctx_label()
-        assert not win.undefault_action.isVisible()
+        assert not box.undefault_btn.isVisible()
+        box.close()
     finally:
         win.close()

@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import time
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,8 +26,6 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
     QColor,
     QDesktopServices,
     QFont,
@@ -65,7 +64,6 @@ from PySide6.QtWidgets import (
     QSlider,
     QStackedWidget,
     QStyledItemDelegate,
-    QSystemTrayIcon,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -78,9 +76,11 @@ from . import (
     engines,
     options,
     pipeline,
+    recent,
     registry,
     selfupdate,
     smart,
+    startup,
     updates,
     watch,
 )
@@ -106,8 +106,10 @@ from .instance import (
     listen,
     parse_message,
 )
-from .quickplay import VISUAL_DEFAULT, VISUAL_KEY, VISUALS
+from .quickplay import VISUAL_KEY, VISUALS, playable
+from .settings import KEEP_KEY, SettingsDialog
 from .theme import THEME, apply_theme, restyle
+from .tray import TrayIcon
 
 ASSETS = Path(__file__).resolve().parent / "assets"  # PyInstaller places them here too
 DISCORD = "https://discord.gg/dRMRGCG9Fk"  # help, ideas and chat
@@ -1867,9 +1869,10 @@ class WatchDialog(Dialog):
         row.addWidget(self.remove_btn)
         row.addStretch()
         lay.addLayout(row)
+        # the same choice as Settings' "Keep Latheport in the notification area": watching goes on from there
         self.tray = QCheckBox("Keep watching from the notification area after closing the window")
-        self.tray.setChecked(self.win.settings.value("watch/tray", "false") == "true")
-        self.tray.toggled.connect(lambda on: self.win.settings.setValue("watch/tray", "true" if on else "false"))
+        self.tray.setChecked(self.win.settings.value(KEEP_KEY, "") == "true")
+        self.tray.toggled.connect(self.win.set_keep)
         lay.addWidget(self.tray)
         close = QPushButton("Close")
         close.setObjectName("primary")
@@ -1917,6 +1920,9 @@ class Window(Frameless, QWidget):
         self.resize(460, 500)
         self.setMinimumWidth(400)  # the height follows what's showing: nothing ever overlaps
         self.settings = QSettings("Latheport", "Latheport")
+        if self.settings.value("watch/tray", "") == "true" and self.settings.value(KEEP_KEY, "") == "":
+            self.settings.setValue(KEEP_KEY, "true")  # 1.x's "Keep watching from the notification area"
+        self.settings.remove("watch/tray")
         self.files: list[Path] = []
         self.by_hand: dict[Path, dict] = {}  # each file's settings from the editor
         self.join_pages: str | None = None  # the pages of PDFs joined, from the Pages window
@@ -1957,7 +1963,10 @@ class Window(Frameless, QWidget):
         self.queue_timer.setSingleShot(True)
         self.queue_timer.setInterval(200)
         self.queue_timer.timeout.connect(self.next_in_queue)
-        self.tray: QSystemTrayIcon | None = None
+        self.tray = TrayIcon(self)  # the notification-area icon (tray.py), shown when Latheport is kept there
+        self.ask_keep = False  # ask about the notification area on the first close (the real app: run())
+        self.run_key = startup.RUN_KEY  # where Start with Windows is written (tests use a key of their own)
+        self.settings_dialog: SettingsDialog | None = None
         self.quitting = False
         self.update_job: UpdateJob | None = None
 
@@ -2039,42 +2048,14 @@ class Window(Frameless, QWidget):
         menu_btn = IconButton("menu", "Menu")
         menu_btn.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self)
-        menu.addAction("Engines…", self.show_engines)
-        self.ctx_action = QAction(self)
-        self.ctx_action.triggered.connect(self.toggle_context_menu)
-        menu.addAction(self.ctx_action)
-        self.start_action = QAction(self)
-        self.start_action.triggered.connect(self.toggle_start_menu)
-        self.default_action = QAction("Make Latheport the default player…", self)
-        self.default_action.triggered.connect(self.choose_default_player)
-        self.undefault_action = QAction("Remove from Default apps", self)
-        self.undefault_action.triggered.connect(self.remove_default_player)
-        if sys.platform == "win32":
-            menu.addAction(self.start_action)
-            menu.addAction(self.default_action)
-            menu.addAction(self.undefault_action)
-        self.visual_menu = menu.addMenu("Music visualizer")
-        self.visual_actions = {}
-        group = QActionGroup(self.visual_menu)  # one of the three, picked as a radio choice
-        for name, text in VISUALS.items():
-            act = self.visual_menu.addAction(text)
-            act.setCheckable(True)
-            act.setData(name)
-            group.addAction(act)
-            self.visual_actions[name] = act
-        group.triggered.connect(self._visual_picked)
-        self.visual_menu.aboutToShow.connect(self._refresh_visual_menu)
-        self._refresh_visual_menu()
+        # the switches that were here (right-click menu, Start menu, default player, visualizer, updates) are in
+        # Settings now, with the notification area and Start with Windows
+        menu.addAction("Settings…", self.show_settings)
         menu.addAction("Watch folders…", self.show_watch)
-        self.update_action = QAction("Check for updates once a day", self)
-        self.update_action.setCheckable(True)
-        self.update_action.setChecked(self.settings.value("update/check", "true") != "false")
-        self.update_action.toggled.connect(self.toggle_updates)
-        menu.addAction(self.update_action)
+        menu.addAction("Engines…", self.show_engines)
         menu.addSeparator()
         menu.addAction("Help and chat on Discord", lambda: QDesktopServices.openUrl(QUrl(DISCORD)))
         menu.addAction("About Latheport", self.about)
-        menu.aboutToShow.connect(self._refresh_ctx_label)
         menu.aboutToShow.connect(lambda: _set_open(menu_btn, True))
         menu.aboutToHide.connect(lambda: _set_open(menu_btn, False))
         menu_btn.setMenu(menu)
@@ -2276,6 +2257,7 @@ class Window(Frameless, QWidget):
         if not any(e.state == "waiting" for e in self.queue):
             self.queue = []  # what's done stays listed only until the next drop
             self.show_queue()
+        recent.add(self.settings, *[p for p in paths if p.is_file()])  # the notification area's Recent menu
         self.files = paths
         self.fmts = [detect(p) for p in paths]
         self.set_by_hand({})
@@ -2382,12 +2364,20 @@ class Window(Frameless, QWidget):
                        answer="Stop and close", cancel="Keep converting")
 
     def closeEvent(self, event) -> None:
-        """Closing mid-job asks first, then stops the job and closes once it has: Qt would
-        otherwise tear the window down under a running thread and leave its engine running."""
-        if self._to_tray():
-            event.ignore()
-            return
-        self._leave_tray()
+        """Closing with Latheport kept in the notification area hides the window (a conversion goes on); the first
+        close asks whether to keep it there. Closing for real mid-job asks first, then stops the job and closes once
+        it has: Qt would otherwise tear the window down under a running thread and leave its engine running."""
+        if not self.quitting and tray_available():
+            keep = self.settings.value(KEEP_KEY, "")
+            if keep == "" and self.ask_keep:
+                self.ask_keep_question()
+                event.ignore()
+                return
+            if keep == "true":
+                self.to_tray()
+                event.ignore()
+                return
+        self.leave_tray()
         job = self.job
         if isinstance(job, Job) and job.isRunning():
             if not self.close_when_done and not self.confirm_stop():
@@ -2583,9 +2573,8 @@ class Window(Frameless, QWidget):
             else:  # an engine that wouldn't install
                 self.set_status(errors[0], "error", more.strip())
             self.set_tip("\n".join(errors))
-            if self.tray is not None and self.tray.isVisible() and not self.isVisible():  # watching from the tray
-                self.tray.showMessage("Latheport", f"{self.status.text()}: {self.note.text()}".rstrip(": "),
-                                      QSystemTrayIcon.MessageIcon.Warning)
+            if self.tray.visible and not self.isVisible():  # watching from the notification area: a toast says so
+                self.tray.failure(self.status.text(), self.note.text(), files[0].parent if files else None)
         else:
             done = f"Saved {outputs[0].name}" if len(outputs) == 1 else f"Done · {len(outputs)} files"
             warned = [r for r in self.reports if r.warnings]
@@ -2724,12 +2713,11 @@ class Window(Frameless, QWidget):
             self.watch_timer.start()
         else:
             self.watch_timer.stop()
-        if self.tray is not None:
-            self.tray.setToolTip(self._watching_text())
+        self.tray.set_tooltip(self._watching_text())
 
     def _watching_text(self) -> str:
         n = len(self.watchers)
-        return f"Latheport · watching {n} folder{'s' if n != 1 else ''}"
+        return f"Latheport · watching {n} folder{'s' if n != 1 else ''}" if n else "Latheport"
 
     def poll_watched(self) -> None:
         for w in self.watchers:
@@ -2741,42 +2729,124 @@ class Window(Frameless, QWidget):
         dialog.open()
         return dialog
 
-    def _to_tray(self) -> bool:
-        """Closing while folders are watched, with the notification-area choice on: hide instead."""
-        if self.quitting or not self.watchers or self.settings.value("watch/tray", "false") != "true" \
-                or not QSystemTrayIcon.isSystemTrayAvailable():
-            return False
-        if self.tray is None:
-            self.tray = QSystemTrayIcon(self.windowIcon(), self)
-            menu = QMenu(self)
-            menu.addAction("Open Latheport", self._from_tray)
-            menu.addAction("Stop watching and quit", self._quit_from_tray)
-            self.tray.setContextMenu(menu)
-            self.tray.activated.connect(lambda reason: self._from_tray()
-                                        if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
-        self.tray.setToolTip(self._watching_text())
+    # ------------------------------------------------ the notification area (tray.py)
+
+    def show_tray(self) -> None:
+        """The icon, for as long as this process runs: closing the window only hides it then."""
+        self.tray.set_tooltip(self._watching_text())
         self.tray.show()
         QApplication.instance().setQuitOnLastWindowClosed(False)
-        self.hide()
-        return True
 
-    def _from_tray(self) -> None:
-        self.show()
+    def to_tray(self) -> None:
+        self.show_tray()
+        self.hide()
+
+    def from_tray(self) -> None:
+        self.showNormal() if self.isMinimized() else self.show()
         self.raise_()
         self.activateWindow()
 
-    def _leave_tray(self) -> None:
+    def leave_tray(self) -> None:
         """Closing for real: the icon goes, and the last window closed quits again."""
-        if self.tray is not None:
-            self.tray.hide()
+        self.tray.hide()
         QApplication.instance().setQuitOnLastWindowClosed(True)
 
-    def _quit_from_tray(self) -> None:
+    def quit_from_tray(self) -> None:
+        """Quit in the icon's menu: everything ends (a conversion asks first, as closing does)."""
         self.quitting = True
-        self._leave_tray()
+        if isinstance(self.job, Job) and self.job.isRunning():
+            self.from_tray()  # its question needs the window
         self.close()
         if not self.isVisible():
+            self.leave_tray()
             QApplication.instance().quit()
+        else:
+            self.quitting = False  # "Keep converting": nothing ends
+
+    def ask_keep_question(self) -> Message:
+        """The first close: keep Latheport in the notification area, or quit? The answer is kept (Settings
+        changes it); closing the question with its X closes nothing and asks again next time."""
+        box = Message(self, "Close Latheport", "Keep Latheport in the notification area?",
+                      "Closing the window then leaves its icon by the clock: watched folders go on converting and "
+                      "what's playing can be paused or skipped from its menu. Settings changes this later.",
+                      answer="Keep it there", cancel="Quit", icon=self.windowIcon().pixmap(48, 48))
+        said = []
+        quit_btn = box.button(QMessageBox.Cancel)
+        quit_btn.clicked.disconnect()  # Quit is an answer, the X isn't: told apart before the box closes
+        quit_btn.clicked.connect(lambda: (said.append("quit"), box.reject()))
+
+        me = weakref.ref(self)  # the question is the window's child: holding the window would keep it forever
+
+        def answered(_result) -> None:
+            win = me()
+            if win is None:
+                return
+            if box.code == QMessageBox.Yes:
+                win.set_keep(True)
+                win.to_tray()
+            elif said:
+                win.set_keep(False)
+                win.close()
+        box.finished.connect(answered)
+        box.open()
+        self.keep_box = box
+        return box
+
+    def set_keep(self, on: bool) -> None:
+        """Keep Latheport in the notification area (Settings, Watch folders, the first-close question). Off also
+        stops Start with Windows, which would start it there; a hidden window comes back, as nothing else would
+        show Latheport any more."""
+        self.settings.setValue(KEEP_KEY, "true" if on else "false")
+        if on:
+            if tray_available():
+                self.show_tray()
+            return
+        try:
+            startup.disable(self.run_key)
+        except OSError:
+            pass
+        hidden_there = self.tray.visible and not self.isVisible()
+        self.leave_tray()
+        if hidden_there:
+            self.from_tray()
+
+    def set_autostart(self, on: bool) -> None:
+        """Start with Windows (the HKCU Run value, startup.py), in the notification area: on also keeps Latheport
+        there."""
+        try:
+            startup.set_enabled(on, self.run_key)
+        except OSError as exc:
+            self.set_status("Couldn't change Start with Windows", "error", str(exc))
+            return
+        if on:
+            self.set_keep(True)
+
+    def show_settings(self, raise_window: bool = False) -> SettingsDialog:
+        dialog = self.settings_dialog
+        if dialog is None or not dialog.isVisible():
+            dialog = self.settings_dialog = SettingsDialog(self)
+            dialog.open()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
+
+    def open_from_tray(self) -> None:
+        """Open file... in the icon's menu: what's picked plays or opens as a double-click would (open_paths)."""
+        files, _ = QFileDialog.getOpenFileNames(None, "Open with Latheport")
+        if files:
+            self.open_paths([Path(f) for f in files])
+
+    def open_paths(self, paths: list[Path]) -> None:
+        """Videos and songs go to the player (an open one takes them); anything else to this window."""
+        paths = [p for p in paths if p.exists()]
+        if not paths:
+            return
+        if all(p.is_file() and playable(str(p)) for p in paths):
+            from .instance import open_in_player
+            if open_in_player([str(p) for p in paths]):
+                return
+        self.from_tray()
+        self.set_files(paths)
 
     # ------------------------------------------------ updates
 
@@ -2909,6 +2979,30 @@ class Window(Frameless, QWidget):
         if not on:
             self.update_bar.hide()
 
+    def check_updates_now(self) -> None:
+        """Check for updates in the icon's menu: now, whatever the day's check said. A newer version shows the
+        window with its banner; otherwise the icon says the answer."""
+        if self.update_job is not None and self.update_job.isRunning():
+            return
+        self.update_asked = time.time()
+        job = self.update_job = UpdateJob(self)
+
+        def found(version: str, page: str) -> None:
+            self.settings.remove("update/skip")  # asked for: shown even after a "Not now"
+            self.show_update(version, page, getattr(job, "release", None))
+            self.from_tray()
+
+        def done() -> None:
+            self._update_checked()
+            got = getattr(job, "release", None)
+            if got is None:
+                self.tray.notify("Latheport couldn't check for updates", "GitHub didn't answer. Try again later.")
+            elif not updates.newer(got.version):
+                self.tray.notify("Latheport is up to date", f"{__version__} is the newest version.")
+        job.found.connect(found)
+        job.finished.connect(done)
+        job.start()
+
     def show_details(self) -> QDialog:
         dialog = DetailsDialog(self, self.reports)
         dialog.open()
@@ -2927,29 +3021,21 @@ class Window(Frameless, QWidget):
         self.status.setToolTip(text)
         self.note.setToolTip(text)
 
-    # ------------------------------------------------ menu actions
+    # ------------------------------------------------ what Settings changes (settings.py)
 
-    def _refresh_ctx_label(self) -> None:
-        self.ctx_action.setText("Remove from right-click menu" if context_menu_installed()
-                                else "Add to right-click menu")
-        self.start_action.setText("Remove from Start menu" if start_menu_installed() else "Add to Start menu")
-        self.undefault_action.setVisible(defaults.installed())
+    @staticmethod
+    def context_menu_installed() -> bool:
+        return context_menu_installed()
 
-    def _refresh_visual_menu(self) -> None:
-        current = str(self.settings.value(VISUAL_KEY, VISUAL_DEFAULT) or "")
-        current = current if current in VISUALS else VISUAL_DEFAULT
-        for name, act in self.visual_actions.items():
-            act.setChecked(name == current)
-
-    def _visual_picked(self, act: QAction) -> None:
-        self.set_visualizer(str(act.data()))
+    @staticmethod
+    def start_menu_installed() -> bool:
+        return start_menu_installed()
 
     def set_visualizer(self, name: str) -> None:
         """What a song without a cover shows in the player: bars, levels or the note (a player opened later
         starts with it; one that is open keeps its own until changed there)."""
         if name in VISUALS:
             self.settings.setValue(VISUAL_KEY, name)
-        self._refresh_visual_menu()
 
     def choose_default_player(self) -> None:
         """Offers Latheport to Windows as a player (defaults.py) and opens Windows' Default apps page for it, where
@@ -3290,6 +3376,12 @@ def start_menu_outdated() -> bool:
 
 # ---------------------------------------------------------------- entry point
 
+def tray_available() -> bool:
+    """Whether Latheport can sit in the notification area here: Windows, on a real screen (not the tests' offscreen
+    one). Other systems get theirs with the Mac and Linux work."""
+    return sys.platform == "win32" and QGuiApplication.platformName() == "windows"
+
+
 def main(argv: list[str] | None = None) -> int:
     """Open the window, or hand the files to the one that's open (instance.py)."""
     from .instance import main as start
@@ -3326,12 +3418,17 @@ def run(files: list[str], mode: str, lock, after_update: dict | None = None) -> 
                 defaults.install()
         except OSError:
             pass
+        try:  # Start with Windows follows a moved copy too (only when the copy it starts is gone)
+            startup.follow()
+        except OSError:
+            pass
     if migrate.installed():  # watch folders, last formats... into Latheport's empty settings
         migrate.carry_settings(QSettings("Latheport", "Latheport"), QSettings("ConvertAll", "ConvertAll"))
 
     apply_theme(app)
     app.styleHints().colorSchemeChanged.connect(lambda _: apply_theme(app))
     win = Window()
+    win.ask_keep = True  # the first close asks about the notification area
 
     server = QLocalServer()
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)  # only this user can hand us files
@@ -3344,6 +3441,8 @@ def run(files: list[str], mode: str, lock, after_update: dict | None = None) -> 
             win.open_viewers(paths)
         elif how == "edit" and paths:
             win.edit_files(paths)
+        elif how == "tray":  # Start with Windows while Latheport was already open: nothing more to do
+            pass
         elif paths:
             win.add_files_from_other_instance(paths, how == "extract")
         else:
@@ -3352,7 +3451,12 @@ def run(files: list[str], mode: str, lock, after_update: dict | None = None) -> 
             win.activateWindow()
     listen(server, on_message)
 
-    if mode == "view" and files:  # just the model, in a window of its own; the main one stays hidden
+    kept = win.settings.value(KEEP_KEY, "") == "true"
+    if (kept or mode == "tray") and tray_available():  # the icon from the start, for as long as Latheport runs
+        win.show_tray()
+    if mode == "tray":  # Start with Windows: the icon only; the window opens from it
+        pass
+    elif mode == "view" and files:  # just the model, in a window of its own; the main one stays hidden
         QTimer.singleShot(0, lambda: win.open_viewers([Path(f) for f in files]))
     else:
         win.show()
@@ -3372,6 +3476,7 @@ def run(files: list[str], mode: str, lock, after_update: dict | None = None) -> 
     QTimer.singleShot(4000, win.check_updates)  # after the window is up, never in its way
     win.update_timer.start()  # and again each day it stays open
     code = app.exec()
+    win.tray.hide()  # the icon goes with the process (left there, it would stay until the pointer passed over it)
     if isinstance(win.job, Job) and win.job.isRunning():  # quit some other way mid-job: stop it first
         win.job.cancel()
         win.job.wait()

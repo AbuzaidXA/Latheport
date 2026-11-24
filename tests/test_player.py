@@ -643,7 +643,8 @@ def test_closing_keeps_no_sound_setting_nobody_changed(app, samples, settings):
     finally:
         close_player(app, p, session)
     settings.sync()
-    assert settings.allKeys() == []
+    # nothing but the recent list (the notification area's Recent menu), which names the file played
+    assert settings.allKeys() == ["recent/files"] and "mp4" in settings.value("recent/files")
     # the control: a volume the user picked is kept
     p, session = open_player(app, samples("mp4"), settings)
     try:

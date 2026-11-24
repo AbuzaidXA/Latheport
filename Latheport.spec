@@ -23,9 +23,14 @@ BINARIES += [(os.environ.get("REELPORT_DLL") or str(reelport.dll_path()), "reelp
 # The folder that holds the reelport package: an editable install (a development checkout) is found only
 # through an import hook, which the build's own module search does not follow.
 REELPORT_HOME = os.path.dirname(os.path.dirname(os.path.abspath(reelport.__file__)))
+# The notification area's icon (tray.py): puretech-tray, the same way while it is an editable install.
+import puretech_tray
+
+TRAY_HOME = os.path.dirname(os.path.dirname(os.path.abspath(puretech_tray.__file__)))
 
 MODULES = (collect_submodules("latheport") + collect_submodules("meshport") + collect_submodules("packport")
            + collect_submodules("bookport") + collect_submodules("pixport")  # pixport.raw loads its decoders by name
+           + collect_submodules("puretech_tray")  # its toast and shortcut parts load on first use
            + ["pydicom.pixels.decoders", "jpeg_ls", "lz4.frame", "lz4.block", "backports.zstd", "pycdlib", "pysubs2", "olefile", "vtracer", "brotli"])
 # PyMuPDF (AGPL) is only the tests' second opinion on PDFs: Latheport reads them with PDFium.
 # unittest stays: pyparsing (under ezdxf) imports it, and without it every DXF conversion failed
@@ -66,7 +71,7 @@ def slim(toc):
 # release.py) that runs Latheport.exe --cli on its console, so Latheport's code is in the
 # download once, not once per program (each PyInstaller exe carries its own copy of it).
 # optimize=2 leaves docstrings and asserts out of the code it packs: 15% off the archive inside the exe
-gui = Analysis(["packaging/gui_entry.py"], pathex=[".", REELPORT_HOME], hiddenimports=MODULES + ["reelport"], datas=DATAS,
+gui = Analysis(["packaging/gui_entry.py"], pathex=[".", REELPORT_HOME, TRAY_HOME], hiddenimports=MODULES + ["reelport"], datas=DATAS,
                binaries=BINARIES, excludes=EXCLUDES, optimize=2)
 gui.binaries, gui.datas = slim(gui.binaries), slim(gui.datas)
 

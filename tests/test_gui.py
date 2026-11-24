@@ -1737,20 +1737,29 @@ def test_quitting_counts_the_editors_threads(window, tmp_path, app):
 
 # ---- the main window
 
+def _fake_tray(monkeypatch):
+    """The notification area without a real icon: TrayIcon records show/hide and notify."""
+    from latheport import tray
+    monkeypatch.setattr(gui, "tray_available", lambda: True)
+    monkeypatch.setattr(tray.TrayIcon, "show", lambda self: setattr(self, "shown", True))
+    monkeypatch.setattr(tray.TrayIcon, "visible", property(lambda self: getattr(self, "shown", False)))
+    monkeypatch.setattr(tray.TrayIcon, "hide", lambda self: setattr(self, "shown", False))
+
+
 def test_back_from_the_tray_closing_quits_again(window, tmp_path, monkeypatch, app):
     """After one close to the notification area, closing never quit again, even with the choice turned off."""
     folder = tmp_path / "watched"
     folder.mkdir()
-    monkeypatch.setattr(gui.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
-    window.settings.setValue("watch/tray", "true")
+    _fake_tray(monkeypatch)
+    window.settings.setValue("tray/keep", "true")
     window.set_watch_list([{"folder": str(folder), "target": "png"}])
     window.show()
     window.close()
-    assert not window.isVisible() and not app.quitOnLastWindowClosed() and window.tray.isVisible()
-    window._from_tray()
-    window.settings.setValue("watch/tray", "false")
+    assert not window.isVisible() and not app.quitOnLastWindowClosed() and window.tray.visible
+    window.from_tray()
+    window.set_keep(False)
     window.close()
-    assert app.quitOnLastWindowClosed() and not window.tray.isVisible()
+    assert app.quitOnLastWindowClosed() and not window.tray.visible
 
 
 def test_edit_waits_while_converting_and_a_second_click_raises_the_editor(window, tmp_path, app):
@@ -2010,16 +2019,16 @@ def test_a_watched_folder_that_isnt_there_says_so_and_failures_reach_the_tray(wi
     assert "isn't there" in dialog.list.item(1).toolTip()
     dialog.close()
     told = []
-    monkeypatch.setattr(gui.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
-    window.settings.setValue("watch/tray", "true")
+    _fake_tray(monkeypatch)
+    window.settings.setValue("tray/keep", "true")
     window.show()
     window.close()  # to the notification area
-    monkeypatch.setattr(window.tray, "showMessage", lambda *a: told.append(a[1]))
+    monkeypatch.setattr(window.tray, "notify", lambda title, text, *a, **k: told.append(f"{title}: {text}"))
     watched = _photo(here, "new.png")
     window.job = gui.Job([watched], "pdf", [], out_dir=here / "Converted")
     window.job_done([], ["new.png: the file is damaged"])
     assert told == ["Couldn't convert new.png: the file is damaged"]
-    window._quit_from_tray()
+    window.quit_from_tray()
 
 
 def test_details_say_the_editors_settings_in_words():

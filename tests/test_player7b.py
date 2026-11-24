@@ -432,7 +432,7 @@ def test_a_short_file_closed_writes_no_settings(app, media, settings):
     finally:
         close_player(app, p, session)
     settings.sync()
-    assert settings.allKeys() == []
+    assert settings.allKeys() == ["recent/files"]  # only the recent list (the notification area's menu)
 
 
 # ---------------------------------------------------------------- chapters
