@@ -70,7 +70,13 @@ user32 = ctypes.WinDLL("user32", use_last_error=True) if sys.platform == "win32"
 WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG,
                                   wintypes.DWORD, wintypes.DWORD) if sys.platform == "win32" else None
 EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, EVENT_OBJECT_LOCATIONCHANGE = 0x0016, 0x0017, 0x800B
+GW_HWNDPREV, GWL_EXSTYLE, WS_EX_TOPMOST = 3, -20, 0x0008
+HWND_TOP, HWND_TOPMOST = 0, -1
 if user32 is not None:
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = ctypes.c_long
     user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
     user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -185,20 +191,27 @@ class Button(QAbstractButton):
         self.setFocusPolicy(Qt.NoFocus)
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
+        self.measured = False  # set as the bar is first shown: see sizeHint
         if text:
             f = QFont(self.font())
             f.setPointSizeF(9.5)
             f.setWeight(QFont.DemiBold)
             self.setFont(f)
             self.setFixedHeight(30)
-            self.setMinimumWidth(int(QFontMetricsF(f).horizontalAdvance(text)) + 28)
         else:
             self.setFixedSize(size, size)
 
     def sizeHint(self) -> QSize:
+        """Measured when the bar is first laid out, not when it's made: the first text measured costs Qt 0.1 to
+        0.2 s of font set-up, which a song's cover doesn't wait for (Player.show_controls)."""
         if self.text():
-            return QSize(self.minimumWidth(), 30)
+            if not self.measured:  # Qt lays the hidden bar out too: a stand-in width until it is shown
+                return QSize(80, 30)
+            return QSize(int(QFontMetricsF(self.font()).horizontalAdvance(self.text())) + 28, 30)
         return QSize(self.width(), self.height())
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     def paintEvent(self, e) -> None:
         p = QPainter(self)
@@ -442,10 +455,19 @@ class Bar(Floating):
         f.setPointSizeF(9.5)
         self.time.setFont(f)
         self.name.setFont(f)
-        self._fit_time()
+        self.fit_due = True  # measured as the bar is first shown (see Button.sizeHint)
+
+    def setVisible(self, visible: bool) -> None:
+        if visible and self.fit_due:
+            for b in (self.convert, self.edit):
+                b.measured = True
+                b.updateGeometry()
+            self._fit_time()
+        super().setVisible(visible)
 
     def _fit_time(self) -> None:
         """Wide enough for any time of this length, so the name beside it doesn't move as the seconds go by."""
+        self.fit_due = False
         widest = "".join("0" if ch.isdigit() else ch for ch in self.time_text)
         self.time.setFixedWidth(int(QFontMetricsF(self.time.font()).horizontalAdvance(widest)) + 8)
 
@@ -453,7 +475,8 @@ class Bar(Floating):
         if text != self.time_text:
             if len(text) != len(self.time_text):
                 self.time_text = text
-                self._fit_time()
+                if not self.fit_due:
+                    self._fit_time()
             self.time_text = text
             if self.isVisible():
                 self.time.update()
@@ -512,6 +535,8 @@ class Panel(Floating):
         self.subtitle = ""
         self.error = ""
         self.visual: QWidget | None = None
+        self.words = False  # the first paint leaves the words out (they follow at once): see paintEvent
+        self.after_first_paint = None
 
     def show_song(self, title: str, subtitle: str, picture: QImage | None) -> None:
         self.error = ""
@@ -548,6 +573,15 @@ class Panel(Floating):
         text_h = 30 + (22 if self.subtitle else 0) + (60 if self.error else 0)
         art = 0.0 if self.error else side
         top = max(MARGIN, (room - art - 20 - text_h) / 2)
+        first = not self.words
+        if first:
+            # The first paint: the cover (or the note) alone, then the words and the bar straight after. Qt's
+            # first text costs 0.1 to 0.2 s of font set-up, and the cover needn't wait for it.
+            self.words = True
+            QTimer.singleShot(0, self.update)
+            if self.after_first_paint is not None:
+                QTimer.singleShot(0, self.after_first_paint)
+                self.after_first_paint = None
         if not self.error:
             box = QRectF((w - side) / 2, top, side, side)
             if self.picture is not None and not self.picture.isNull():
@@ -570,6 +604,9 @@ class Panel(Floating):
             y = top + side + 20
         else:
             y = top
+        if first:
+            p.end()
+            return
         p.setFont(title_f)
         p.setPen(colour("text"))
         fm = QFontMetricsF(title_f)
@@ -637,6 +674,7 @@ class Player(QObject):
         self.error_text = ""
         self.done = False
         self._drops: list[str] = []
+        self.bar_rect: tuple[int, int, int, int] | None = None  # where place() put the bar (physical pixels)
         self.bar = Bar()
         self.panel = Panel()
         for w in (self.bar, self.panel):
@@ -717,11 +755,31 @@ class Player(QObject):
             self.panel.hide()
             return
         scale = (user32.GetDpiForWindow(self.video) or 96) / 96
-        (bx, by, bw, bh), (px, py, pw, ph) = layout(rect, scale)
+        self.bar_rect, (px, py, pw, ph) = layout(rect, scale)
         flags = 0x0010 | 0x0004  # SWP_NOACTIVATE | SWP_NOZORDER
-        user32.SetWindowPos(int(self.bar.winId()), None, bx, by, bw, bh, flags)
+        user32.SetWindowPos(int(self.bar.winId()), None, *self.bar_rect, flags)
         user32.SetWindowPos(int(self.panel.winId()), None, px, py, pw, ph, flags)
         self.show_controls(restart=False)
+        self.restack()
+
+    def restack(self) -> None:
+        """Keeps the panel, then the bar, just above the video window. Windows can leave an owned window behind
+        its owner when the owner is made always-on-top (PowerToys' Always On Top does that), so the order is
+        checked on every move and each second."""
+        if not self.native:
+            return
+        below = self.video
+        for w in (self.panel, self.bar):
+            if not w.isVisible():
+                continue
+            h = int(w.winId())
+            above = user32.GetWindow(below, GW_HWNDPREV)
+            if above != h:
+                if not above:
+                    top = user32.GetWindowLongW(self.video, GWL_EXSTYLE) & WS_EX_TOPMOST
+                    above = HWND_TOPMOST if top else HWND_TOP
+                user32.SetWindowPos(h, above, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # NOSIZE, NOMOVE, NOACTIVATE
+            below = h
 
     def focus_video(self) -> None:
         """A click on the controls leaves the keyboard with the video window (where the keys come from)."""
@@ -738,11 +796,25 @@ class Player(QObject):
             self.bar.raise_()
         elif not want_panel and self.panel.isVisible():
             self.panel.hide()
-        if not self.bar.isVisible():
+        if want_panel and not self.panel.words:
+            # the cover first: laying the bar out measures its words, which costs Qt its font set-up (0.1 to
+            # 0.2 s the first time), so the bar follows the panel's first paint
+            self.panel.after_first_paint = lambda: self.show_controls(restart)
+            QTimer.singleShot(500, self._panel_late)
+        elif not self.bar.isVisible():
             self.bar.show()
+            if self.native and self.bar_rect:  # Qt shows it at its own idea of its size: put it back in place
+                user32.SetWindowPos(int(self.bar.winId()), None, *self.bar_rect, 0x0010 | 0x0004)
             self.bar.raise_()
         if restart:
             self.idle.start()
+
+    def _panel_late(self) -> None:
+        """A panel that hasn't painted in 0.5 s (a hidden window, say) doesn't keep the bar away."""
+        if not self.panel.words and not self.done:
+            self.panel.words = True
+            self.panel.after_first_paint = None
+            self.show_controls()
 
     def activity(self) -> None:
         self.show_controls()
@@ -774,16 +846,17 @@ class Player(QObject):
     def _check_open(self) -> None:
         if not self.session.is_open:
             self.finish()
+        else:
+            self.restack()
 
     def finish(self) -> None:
-        """The video window was closed: save what's kept and end."""
+        """The video window was closed: end (the volume was saved when it changed; nothing else is kept)."""
         if self.done:
             return
         self.done = True
         self.watch.stop()
         self.idle.stop()
         self.unhook()
-        self.save_sound()
         self.session.on_event(None)
         self.bar.hide()
         self.panel.hide()

@@ -514,6 +514,136 @@ def test_bar_and_panel_sit_on_the_video(app):
     assert bar[0] == 8 and bar[2] == 384
 
 
+class FakeStack:
+    """The windows' z-order (top first) and the three calls Player.restack makes."""
+
+    def __init__(self, order, topmost=()):
+        self.order, self.topmost, self.moved = list(order), set(topmost), []
+
+    def GetWindow(self, h, cmd):
+        i = self.order.index(h)
+        return self.order[i - 1] if i else None
+
+    def GetWindowLongW(self, h, index):
+        return 8 if h in self.topmost else 0
+
+    def SetWindowPos(self, h, after, *rest):
+        self.moved.append(h)
+        self.order.remove(h)
+        self.order.insert(0 if after in (0, -1) else self.order.index(after) + 1, h)
+
+
+def test_the_panel_and_bar_climb_back_over_the_video(monkeypatch):
+    """Making the video window always-on-top can leave the cover panel behind it (seen on the built app): restack
+    puts the panel, then the bar, straight back above the video."""
+    from types import SimpleNamespace
+
+    from latheport import player
+
+    def window(h):
+        return SimpleNamespace(isVisible=lambda: True, winId=lambda: h)
+
+    me = SimpleNamespace(native=True, video=1, panel=window(2), bar=window(3))
+    stack = FakeStack([3, 9, 1, 2])  # bar, someone else's window, the video, the panel behind it
+    monkeypatch.setattr(player, "user32", stack)
+    player.Player.restack(me)
+    assert stack.order == [9, 3, 2, 1]
+    # the video always-on-top with nothing above it: the panel and the bar go to the very top
+    stack = FakeStack([1, 2, 3], topmost={1})
+    monkeypatch.setattr(player, "user32", stack)
+    player.Player.restack(me)
+    assert stack.order == [3, 2, 1]
+    # the control: already in order, nothing moves
+    stack = FakeStack([9, 3, 2, 1])
+    monkeypatch.setattr(player, "user32", stack)
+    player.Player.restack(me)
+    assert stack.moved == [] and stack.order == [9, 3, 2, 1]
+
+
+def test_a_songs_cover_is_painted_before_any_word_is_measured(app, monkeypatch):
+    """Qt's first measured text costs it 0.1 to 0.2 s of font set-up (seen on the built app: the cover came at
+    460 ms, 0.72 of VLC's time). The bar measures nothing until it is shown, and the panel's first paint is the
+    cover alone; the words come with the next paint."""
+    from PySide6.QtGui import QImage as Image
+
+    from latheport import player
+    measured = []
+    real = player.QFontMetricsF
+
+    def counting(*a):
+        measured.append(a)
+        return real(*a)
+    monkeypatch.setattr(player, "QFontMetricsF", counting)
+    bar = player.Bar()
+    bar.resize(600, 84)
+    app.processEvents()  # Qt lays the hidden bar out too
+    assert measured == []
+    panel = player.Panel()
+    panel.resize(400, 400)
+    red = Image(64, 64, Image.Format_RGB32)
+    red.fill(0xFFFF0000)
+    panel.show_song("Song", "Artist", red)
+    first = panel.grab().toImage()
+    assert measured == [] and panel.words
+    c = first.pixelColor(200, first.height() // 2 - 60)
+    assert (c.red(), c.green(), c.blue()) == (255, 0, 0)  # the cover is in the first paint
+    panel.grab()
+    assert measured  # the control: the words are measured (and drawn) from the second paint on
+    measured.clear()
+    bar.show()
+    assert measured  # and the bar measures its words as it is shown
+    assert bar.convert.width() >= real(bar.convert.font()).horizontalAdvance("Convert…") + 28
+    bar.close()
+    panel.close()
+
+
+def test_a_bar_shown_late_is_put_back_in_place(monkeypatch):
+    """A song's bar is shown after the cover has painted, and Qt shows a window at its own idea of its size (the
+    bar came up 503 px wide at the left in a screenshot, not 920 and centred): showing it puts it back where
+    place() put it."""
+    from types import SimpleNamespace
+
+    from latheport import player
+    calls = []
+    monkeypatch.setattr(player, "user32", SimpleNamespace(SetWindowPos=lambda h, *a: calls.append((h, a))))
+    shown = []
+    bar = SimpleNamespace(isVisible=lambda: bool(shown), show=lambda: shown.append(1), raise_=lambda: None,
+                          winId=lambda: 7)
+    panel = SimpleNamespace(isVisible=lambda: True, words=True)
+    idle = SimpleNamespace(start=lambda: None)
+    me = SimpleNamespace(native=True, client_rect=lambda: (0, 0, 1280, 720), sound_only=True, error="", bar=bar,
+                         panel=panel, idle=idle, bar_rect=(180, 616, 920, 84))
+    player.Player.show_controls(me)
+    assert shown and calls == [(7, (None, 180, 616, 920, 84, 0x0014))]
+    # the control: a bar that's already up isn't moved again
+    calls.clear()
+    player.Player.show_controls(me)
+    assert calls == []
+
+
+@needs_reelport
+@needs("ffmpeg")
+def test_closing_keeps_no_sound_setting_nobody_changed(app, samples, settings):
+    """A player started muted (as the scorecard starts it) and closed untouched writes nothing: closing used to save
+    the volume and mute, which left 'muted' in the user's settings for every later file."""
+    p, session = open_player(app, samples("mp4"), settings)
+    try:
+        assert pump(app, lambda: p.state == rp.State.PLAYING), p.state
+        assert p.muted  # quickplay started it muted
+    finally:
+        close_player(app, p, session)
+    settings.sync()
+    assert settings.allKeys() == []
+    # the control: a volume the user picked is kept
+    p, session = open_player(app, samples("mp4"), settings)
+    try:
+        p.set_volume(0.6)
+    finally:
+        close_player(app, p, session)
+    settings.sync()
+    assert int(settings.value("player/volume")) == 60 and int(settings.value("player/muted")) == 0
+
+
 def test_the_command_line_plays_a_file_or_says_why(tmp_path, capsys):
     from latheport.cli import main
     assert main(["play", str(tmp_path / "gone.mp4")]) == 2
