@@ -13,6 +13,7 @@
   latheport view model.fbx               look at a 3D model, in a window
   latheport watch Downloads --to pdf     convert what lands in a folder (into Downloads/Converted)
   latheport presets                      list presets and settings
+  latheport defaults [--remove]          offer Latheport as a default player in Windows (or stop)
   latheport engines [--install KEY]      show / install conversion engines
 """
 
@@ -261,6 +262,37 @@ def _text_boxes(texts: list[str], places: list[str], meme: bool) -> list[dict]:
                                 for i, t in enumerate(texts)])
 
 
+def cmd_defaults(remove: bool) -> int:
+    """Offers Latheport to Windows as a player for video and sound (Default apps, "Open with"), or takes that out.
+    It never makes Latheport the default: the user picks that, in Open with or in Windows' Default apps."""
+    from . import defaults
+    if sys.platform != "win32":
+        print("Default apps are a Windows setting", file=sys.stderr)
+        return 2
+    try:
+        if remove:
+            defaults.remove()
+            left = defaults.leftovers()
+            if left:
+                print("Couldn't take out: " + ", ".join(left), file=sys.stderr)
+                return 1
+            print("Latheport is no longer offered as a player in Default apps or Open with. "
+                  "Files you had set to open with it go back to Windows' choice.")
+            return 0
+        exts = defaults.install()
+    except OSError as exc:
+        print(f"Couldn't change the registry: {exc}", file=sys.stderr)
+        return 1
+    missing = defaults.problems()
+    if missing:
+        print("Registered, but: " + "; ".join(missing), file=sys.stderr)
+        return 1
+    print(f"Latheport is offered as a player for {len(exts)} kinds of files: {', '.join(exts)}.")
+    print("Nothing was made the default. To pick Latheport for a kind of file, right-click one, choose Open with > "
+          "Choose another app, pick Latheport and click Always; or use Settings > Apps > Default apps.")
+    return 0
+
+
 def cmd_presets() -> int:
     print("Presets (--preset NAME):")
     for name, values in options.all_presets().items():
@@ -384,6 +416,15 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "presets":
         return cmd_presets()
 
+    if argv and argv[0] == "defaults":
+        p = argparse.ArgumentParser(prog="latheport defaults", description="Offer Latheport to Windows as a player "
+                                    "for video and sound files (28 kinds): it appears in Open with and is registered "
+                                    "with Default apps, for the current user. Nothing is made the default; you pick that in "
+                                    "Windows. The right-click entries are separate.")
+        p.add_argument("--remove", action="store_true", help="take Latheport out of Default apps and Open with "
+                       "(what an uninstaller runs)")
+        return cmd_defaults(p.parse_args(argv[1:]).remove)
+
     if argv and argv[0] == "watch":
         p = argparse.ArgumentParser(prog="latheport watch", description="Convert the files that land in folders, "
                                     "into a Converted folder inside each, until Ctrl+C")
@@ -439,7 +480,8 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="latheport", description="Convert, compress, edit or extract any file.",
                                 epilog="Run 'latheport engines' to see installed conversion engines, "
                                        "'latheport view FILE' to look at a 3D model, "
-                                       "'latheport play FILE' to play a video or song, or "
+                                       "'latheport play FILE' to play a video or song, "
+                                       "'latheport defaults' to offer Latheport as a default player, or "
                                        "'latheport presets' for presets and settings.")
     p.add_argument("files", nargs="+", help="files or folders (wildcards ok)")
     mode = p.add_mutually_exclusive_group(required=True)

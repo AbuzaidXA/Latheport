@@ -73,6 +73,7 @@ from PySide6.QtWidgets import (
 from . import (
     __version__,
     cancel,
+    defaults,
     engines,
     options,
     pipeline,
@@ -2042,8 +2043,14 @@ class Window(Frameless, QWidget):
         menu.addAction(self.ctx_action)
         self.start_action = QAction(self)
         self.start_action.triggered.connect(self.toggle_start_menu)
+        self.default_action = QAction("Make Latheport the default player…", self)
+        self.default_action.triggered.connect(self.choose_default_player)
+        self.undefault_action = QAction("Remove from Default apps", self)
+        self.undefault_action.triggered.connect(self.remove_default_player)
         if sys.platform == "win32":
             menu.addAction(self.start_action)
+            menu.addAction(self.default_action)
+            menu.addAction(self.undefault_action)
         menu.addAction("Watch folders…", self.show_watch)
         self.update_action = QAction("Check for updates once a day", self)
         self.update_action.setCheckable(True)
@@ -2912,6 +2919,27 @@ class Window(Frameless, QWidget):
         self.ctx_action.setText("Remove from right-click menu" if context_menu_installed()
                                 else "Add to right-click menu")
         self.start_action.setText("Remove from Start menu" if start_menu_installed() else "Add to Start menu")
+        self.undefault_action.setVisible(defaults.installed())
+
+    def choose_default_player(self) -> None:
+        """Offers Latheport to Windows as a player (defaults.py) and opens Windows' Default apps page for it, where
+        the user picks it for the kinds of files they want. Windows keeps that choice; Latheport never sets it."""
+        try:
+            if not defaults.installed() or defaults.outdated() or defaults.problems():
+                defaults.install()
+            defaults.open_settings()
+            self.set_status("Latheport is offered as a player", "ok",
+                            "Pick it for a kind of file in Windows' Default apps page, or right-click a file: "
+                            "Open with, Choose another app, Latheport, Always")
+        except OSError as exc:
+            self.set_status("Couldn't offer Latheport as a player", "error", str(exc))
+
+    def remove_default_player(self) -> None:
+        try:
+            defaults.remove()
+            self.set_status("Removed from Default apps and Open with", "ok")
+        except OSError as exc:
+            self.set_status("Couldn't remove Latheport from Default apps", "error", str(exc))
 
     def toggle_start_menu(self) -> None:
         try:
@@ -3261,6 +3289,11 @@ def run(files: list[str], mode: str, lock, after_update: dict | None = None) -> 
         try:  # the Start menu shortcut follows too (it kept starting a copy that had been moved or deleted)
             if start_menu_outdated():
                 install_start_menu()
+        except OSError:
+            pass
+        try:  # and Default apps and Open with, when Latheport was offered there (defaults.py)
+            if defaults.outdated():
+                defaults.install()
         except OSError:
             pass
     if migrate.installed():  # watch folders, last formats... into Latheport's empty settings
