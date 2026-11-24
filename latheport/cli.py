@@ -398,6 +398,8 @@ def cmd_play(paths: list[Path]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import _as_app
+    _as_app()
     argv = sys.argv[1:] if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

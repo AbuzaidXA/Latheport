@@ -16,7 +16,6 @@ import ctypes
 import sys
 import time
 
-import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
@@ -76,7 +75,7 @@ class Cover(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setWindowTitle("Pick a colour")
         self.setObjectName("pickerCover")
-        self.view = None  # (pixels n x n x 3, rgb, place) while the pointer is on this monitor
+        self.view = None  # (pixels as an n x n QImage, rgb, place) while the pointer is on this monitor
         self.excluded = False
 
     def place_on_monitor(self) -> None:
@@ -148,7 +147,7 @@ class Cover(QWidget):
         m = self.monitor
         lx, ly = screens.logical(m, x, y)
         zoom = self.overlay.zoom
-        n = pixels.shape[0] if pixels is not None else 0
+        n = pixels.width() if pixels is not None else 0
         cell = zoom / m.scale  # one real pixel in the loupe, in logical pixels
         side = n * cell if n else 0.0
         font = QFont(self.font())
@@ -171,7 +170,7 @@ class Cover(QWidget):
         frame.addRoundedRect(r, 8, 8)
         p.fillPath(frame, bg)
         if n:
-            img = QImage(pixels.data, n, n, 3 * n, QImage.Format_RGB888)
+            img = pixels
             lr = QRectF(r.x() + (card_w - side) / 2, r.y(), side, side)
             p.save()
             clip = QPainterPath()
@@ -312,10 +311,12 @@ class Overlay(QObject):
         scale = cover.monitor.scale if cover is not None else 1.0
         n = cells(self.zoom, scale) if self.zoom > 1 else 1
         try:
-            pixels = self.grabber.grab(x - n // 2, y - n // 2, n, n)
+            pixels = self.grabber.grab_image(x - n // 2, y - n // 2, n, n)
         except OSError:
-            pixels = np.zeros((n, n, 3), np.uint8)
-        rgb = tuple(int(v) for v in pixels[n // 2, n // 2])
+            pixels = QImage(n, n, QImage.Format_RGB32)
+            pixels.fill(QColor(0, 0, 0))
+        c = pixels.pixel(n // 2, n // 2)
+        rgb = ((c >> 16) & 255, (c >> 8) & 255, c & 255)
         self.current = (rgb, place, (x, y))
         if not timed:
             self._moved_at = None

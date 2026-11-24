@@ -215,6 +215,79 @@ print("alive", reused)
 """
 
 
+def test_the_picker_loads_no_numpy_until_a_name_is_looked_up():
+    """NumPy's start-up commits about 32 MB of private memory per CPU thread (490 MB on a 16-thread PC, through
+    OpenBLAS): Latheport in the notification area went from 52 MB to 541 MB when the picker brought it in with the
+    window. Now the window's modules and a whole loupe frame leave it out; the control: the named colours load it."""
+    import subprocess
+    code = ("import sys; import latheport.gui, latheport.settings, latheport.tray; "
+            "from latheport.picker import overlay, grab; a = 'numpy' in sys.modules; "
+            "from pixport.colour import names; print(a, 'numpy' in sys.modules)")
+    r = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                       text=True, check=False, timeout=120)
+    assert r.stdout.split() == ["False", "True"], r.stderr[-2000:]
+
+
+_PRIVATE_AFTER_A_NAME = """
+import ctypes, os, sys
+from ctypes import wintypes as w
+if sys.argv[1] == "app":
+    from latheport.cli import main
+    try:
+        main(["--version"])
+    except SystemExit:
+        pass
+from pixport.colour import names
+names.nearest((18, 52, 86))
+class PMC(ctypes.Structure):
+    _fields_ = [("cb", w.DWORD), ("faults", w.DWORD)] + [(n, ctypes.c_size_t) for n in "abcdefghi"]
+c = PMC(); c.cb = ctypes.sizeof(c)
+k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = w.HANDLE
+f = ctypes.windll.psapi.GetProcessMemoryInfo; f.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD]
+assert f(k.GetCurrentProcess(), ctypes.byref(c), c.cb)
+print(os.environ.get("OPENBLAS_NUM_THREADS", "unset"), c.i // 2**20)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="GetProcessMemoryInfo")
+def test_latheports_own_process_loads_numpy_with_one_blas_thread():
+    """Latheport's process (here through the command line's main) starts with OPENBLAS_NUM_THREADS=1, so a colour
+    name looked up later commits about 66 MB instead of about 550 MB on a 16-thread PC. Controls: a program that
+    imports latheport as a library keeps OpenBLAS's own threads, and so takes more memory on a PC of 4 or more
+    threads; and a value the user set is kept."""
+    root = Path(__file__).resolve().parents[1]
+
+    def run(kind, preset=None):
+        env = {k: v for k, v in os.environ.items() if k != "OPENBLAS_NUM_THREADS"}
+        if preset:
+            env["OPENBLAS_NUM_THREADS"] = preset
+        r = subprocess.run([sys.executable, "-c", _PRIVATE_AFTER_A_NAME, kind], cwd=root, env=env,
+                           capture_output=True, text=True, check=False, timeout=120)
+        assert r.returncode == 0, r.stderr[-2000:]
+        threads, mb = r.stdout.split()[-2:]
+        return threads, int(mb)
+
+    app_threads, app_mb = run("app")
+    lib_threads, lib_mb = run("library")
+    assert app_threads == "1" and lib_threads == "unset"
+    assert app_mb < 200, app_mb
+    if (os.cpu_count() or 1) >= 4:
+        assert lib_mb > app_mb + 50, (lib_mb, app_mb)
+    assert run("app", preset="3")[0] == "3"
+
+
+def test_a_loupe_frame_needs_no_numpy(ov):
+    """The overlay's loupe works from a QImage of the grab (no array): the colour in the middle is the pixel's."""
+    ov.start()
+    ov.update_at(-1, 0)
+    pixels, rgb, _place, _ = next(c.view for c in ov.covers if c.view is not None)
+    n = pixels.width()
+    assert n % 2 == 1 and rgb == FakeScreen.colour_at(-1, 0) and rgb != FakeScreen.colour_at(0, 0)
+    c = pixels.pixel(n // 2, n // 2)
+    assert ((c >> 16) & 255, (c >> 8) & 255, c & 255) == rgb
+    ov.cancel()
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="RegisterHotKey")
 def test_a_hotkeys_dropped_without_close_never_crashes_the_process():
     """A Hotkeys made a window procedure of its own, freed with it, and named its window class by id(): one dropped
@@ -304,6 +377,11 @@ class FakeScreen:
             for i in range(w):
                 out[j, i] = self.colour_at(x + i, y + j)
         return out
+
+    def grab_image(self, x, y, w, h):
+        from PySide6.QtGui import QImage
+        a = np.ascontiguousarray(self.grab(x, y, w, h))
+        return QImage(a.data, w, h, 3 * w, QImage.Format_RGB888).copy()
 
     def pixel(self, x, y):
         self.during.append(self.overlay.active if self.overlay else None)

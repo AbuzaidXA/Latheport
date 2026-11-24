@@ -1,15 +1,16 @@
 """Reading the screen's pixels: a rectangle of the desktop, in real pixels, as Windows composes it (GDI's BitBlt
 from the screen, with layered windows included). Latheport's own overlay is left out of every grab by Windows
 (SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE), so the loupe and the pick see what is under it, at the
-moment of the click."""
+moment of the click.
+
+No NumPy here unless grab() is asked for an array (tests, measurements): the overlay reads QImages and single
+pixels, so picking never loads it (NumPy's start-up commits about 32 MB of private memory per CPU thread)."""
 
 from __future__ import annotations
 
 import contextlib
 import ctypes
 import sys
-
-import numpy as np
 
 from .screens import per_monitor_aware
 
@@ -61,8 +62,8 @@ class Grabber:
         self._bits = bits.value
         self.size = (w, h)
 
-    def grab(self, x: int, y: int, w: int, h: int) -> np.ndarray:
-        """Desktop pixels from (x, y), w by h, as an (h, w, 3) uint8 RGB array. Parts off every monitor are black."""
+    def _blit(self, x: int, y: int, w: int, h: int):
+        """Copies the desktop's rectangle into the bitmap; its BGRA bytes, top row first."""
         if sys.platform != "win32":
             raise OSError("reading the screen is only done on Windows here")
         self._ensure(w, h)
@@ -74,12 +75,22 @@ class Grabber:
                 self.user32.ReleaseDC(None, screen)
         if not ok:
             raise OSError("couldn't read the screen")
-        buf = (ctypes.c_uint8 * (w * h * 4)).from_address(self._bits)
-        bgra = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 4)
+        return (ctypes.c_uint8 * (w * h * 4)).from_address(self._bits)
+
+    def grab(self, x: int, y: int, w: int, h: int):
+        """Desktop pixels from (x, y), w by h, as an (h, w, 3) uint8 RGB NumPy array. Parts off every monitor are
+        black."""
+        import numpy as np
+        bgra = np.frombuffer(self._blit(x, y, w, h), dtype=np.uint8).reshape(h, w, 4)
         return bgra[:, :, 2::-1].copy()
 
+    def grab_image(self, x: int, y: int, w: int, h: int):
+        """The same pixels as a QImage of its own (RGB32), for the loupe."""
+        from PySide6.QtGui import QImage
+        return QImage(bytes(self._blit(x, y, w, h)), w, h, 4 * w, QImage.Format_RGB32).copy()
+
     def pixel(self, x: int, y: int) -> tuple[int, int, int]:
-        r, g, b = self.grab(x, y, 1, 1)[0, 0]
+        b, g, r = self._blit(x, y, 1, 1)[:3]
         return int(r), int(g), int(b)
 
     def close(self) -> None:

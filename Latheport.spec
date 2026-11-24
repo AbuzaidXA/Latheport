@@ -27,6 +27,12 @@ REELPORT_HOME = os.path.dirname(os.path.dirname(os.path.abspath(reelport.__file_
 import puretech_tray
 
 TRAY_HOME = os.path.dirname(os.path.dirname(os.path.abspath(puretech_tray.__file__)))
+# pixport: Pick a colour's named colours (pixport.colour's names.tsv.gz) are data, and while pixport is an editable
+# install its folder goes on the search path the same way
+import pixport
+
+PIXPORT_HOME = os.path.dirname(os.path.dirname(os.path.abspath(pixport.__file__)))
+DATAS += [(os.path.join(PIXPORT_HOME, "pixport", "colour", "names.tsv.gz"), "pixport/colour")]
 
 MODULES = (collect_submodules("latheport") + collect_submodules("meshport") + collect_submodules("packport")
            + collect_submodules("bookport") + collect_submodules("pixport")  # pixport.raw loads its decoders by name
@@ -71,7 +77,7 @@ def slim(toc):
 # release.py) that runs Latheport.exe --cli on its console, so Latheport's code is in the
 # download once, not once per program (each PyInstaller exe carries its own copy of it).
 # optimize=2 leaves docstrings and asserts out of the code it packs: 15% off the archive inside the exe
-gui = Analysis(["packaging/gui_entry.py"], pathex=[".", REELPORT_HOME, TRAY_HOME], hiddenimports=MODULES + ["reelport"], datas=DATAS,
+gui = Analysis(["packaging/gui_entry.py"], pathex=[".", REELPORT_HOME, TRAY_HOME, PIXPORT_HOME], hiddenimports=MODULES + ["reelport"], datas=DATAS,
                binaries=BINARIES, excludes=EXCLUDES, optimize=2)
 gui.binaries, gui.datas = slim(gui.binaries), slim(gui.datas)
 

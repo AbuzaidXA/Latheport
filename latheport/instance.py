@@ -184,6 +184,8 @@ def player_server(handle, name: str = PLAYER_SERVER) -> QLocalServer | None:
 
 def main(argv: list[str] | None = None) -> int:
     """Open the window, or hand the files to the one that's open."""
+    from . import _as_app
+    _as_app()
     from .migrate import at_start
     at_start()  # ConvertAll's presets and downloads, the first time (the installed app only)
     argv = [a for a in (sys.argv[1:] if argv is None else argv) if a != "--gui"]

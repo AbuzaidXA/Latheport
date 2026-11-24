@@ -1,5 +1,9 @@
 import sys
 
+from latheport import _as_app
+
+_as_app()  # before anything loads NumPy: the player, the window and the command line all start here
+
 if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
     # One video or music file (a double-click): reelport opens the window, the file, the first picture and the
     # sound on its own threads before anything heavy is imported; the player's controls follow (player.py).
