@@ -685,7 +685,7 @@ def test_start_menu_error_without_a_message(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(not gui.sys.platform.startswith("win"), reason="Windows shortcut")
 def test_the_start_menu_shortcut_carries_latheports_app_id(tmp_path, monkeypatch):
-    """Windows ties notifications (with buttons) and the Default apps entry to the shortcut's AppUserModelID:
+    """Windows ties notifications (with buttons) to the shortcut's AppUserModelID:
     it must be the id the running app takes."""
     from puretech_tray import shortcut
     lnk = tmp_path / "Programs" / "Latheport.lnk"

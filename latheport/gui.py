@@ -3050,8 +3050,11 @@ class Window(Frameless, QWidget):
     def choose_default_player(self) -> None:
         """Offers Latheport to Windows as a player (defaults.py) and opens Windows' Default apps page for it, where
         the user picks it for the kinds of files they want. Windows keeps that choice; Latheport never sets it.
-        Turns on the Start menu shortcut too when it's off: Default apps lists only desktop apps that Start knows
-        (the user's call, 2026-11-24). Removing Latheport from Default apps leaves the shortcut to its own switch."""
+        Turns on the Start menu shortcut too when it's off (the user's call, 2026-11-24, kept after the check below):
+        it lists Latheport in Start's Apps folder under its app id, which notifications with buttons need. On this
+        PC (Windows 11 26200) it did not get Latheport listed in Default apps, nor did a plain shortcut or an
+        Installed apps entry (work/m9/startcheck*.ps1). Removing Latheport from Default apps leaves the shortcut
+        to its own switch."""
         try:
             if not defaults.installed() or defaults.outdated() or defaults.problems():
                 defaults.install()
@@ -3331,7 +3334,7 @@ def start_menu_installed() -> bool:
 def install_start_menu() -> None:
     """A Start menu shortcut to this copy of Latheport, written through COM in this process (puretech-tray's
     shortcut writer). It carries Latheport's AppUserModelID (the one gui.run gives the process), which is how
-    Windows ties the app's notifications and its Default apps entry to it."""
+    Windows ties the app's notifications to it."""
     from puretech_tray.shortcut import create_shortcut
     if getattr(sys, "frozen", False):
         target, args, workdir = sys.executable, "", str(Path(sys.executable).parent)

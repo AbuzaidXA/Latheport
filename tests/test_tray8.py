@@ -624,9 +624,9 @@ def test_the_player_answers_the_trays_status_and_commands(app, media, tmp_path, 
 
 
 def test_making_latheport_the_default_turns_on_the_start_menu_shortcut(window):
-    """Default apps lists only desktop apps Start knows, so "Make Latheport the default player" turns the Start
-    menu shortcut on when it's off (the user's call, 2026-11-24); removing it from Default apps leaves the
-    shortcut to its own switch."""
+    """"Make Latheport the default player" turns the Start menu shortcut on when it's off (the user's call,
+    2026-11-24, kept after the real-PC check showed it doesn't decide the Default apps list); removing it from
+    Default apps leaves the shortcut to its own switch."""
     s = window.switched
     assert not s["start"] and not s["default"]
     window.choose_default_player()
