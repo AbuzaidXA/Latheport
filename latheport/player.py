@@ -13,7 +13,12 @@ one, or a new process: instance.open_in_window), so playing costs only Qt and th
 
 Stage 7b: a playlist (several files, a folder or an M3U, with next and previous; drops add to it), resume (resume.py),
 chapters, speed with the pitch kept (reelport's stretcher), an A-B loop, frame steps, a screenshot of the frame as a
-PNG at the video's own size, a mini player, and a right-click menu that reaches all of it. The keys are in KEYS."""
+PNG at the video's own size, a mini player, and a right-click menu that reaches all of it. The keys are in KEYS.
+
+Stage 7d: a song without a cover shows a visualizer (bars: the spectrum; levels: a meter a channel) where the cover
+would be, drawn by reelport on the graphics card into a window of the panel's (VisualView) from the sound being
+played, in the theme's colours. "player/visualizer" in the settings picks it ("bars", the default, "levels" or
+"off": the note). The right-click menu and the main window's menu change it."""
 
 from __future__ import annotations
 
@@ -31,6 +36,7 @@ from PySide6.QtCore import (
     QObject,
     QPoint,
     QPointF,
+    QRect,
     QRectF,
     QSettings,
     QSize,
@@ -81,6 +87,8 @@ BURST_S = 2.0         # files handed over this soon after the last (several pick
 CHAPTER_BACK_S = 1.5  # Page Up this far into a chapter goes to its start; sooner, to the chapter before
 LIST_W = 340          # the playlist panel's width (logical pixels)
 MINI_W = 400          # the mini player's width (logical pixels)
+VISUAL_KEY, VISUALS, VISUAL_DEFAULT = quickplay.VISUAL_KEY, quickplay.VISUALS, quickplay.VISUAL_DEFAULT
+VISUAL_W = 1.8        # the visualizer's width, as a share of the cover's side (it is as tall as a cover)
 
 # virtual-key codes (RP_INPUT_KEY's a) and modifier bits (its b)
 VK_BACK, VK_RETURN, VK_ESCAPE, VK_END, VK_HOME = 0x08, 0x0D, 0x1B, 0x23, 0x24
@@ -171,6 +179,20 @@ def shot_name(stem: str, seconds: float) -> str:
     h, rest = divmod(ms, 3_600_000)
     m, rest = divmod(rest, 60_000)
     return f"{stem} {h:02d}-{m:02d}-{rest // 1000:02d}.{rest % 1000:03d}.png"
+
+
+def visual_choice(settings: QSettings) -> str:
+    """The visualizer setting ("bars", "levels" or "off"; anything else is the default)."""
+    v = str(settings.value(VISUAL_KEY, VISUAL_DEFAULT) or "")
+    return v if v in VISUALS else VISUAL_DEFAULT
+
+
+def visual_palettes() -> tuple[reelport.VisualColours, reelport.VisualColours, bool]:
+    """Latheport's light and dark palettes for reelport's visualizer, and whether the dark one is in use."""
+    def of(t: dict) -> reelport.VisualColours:
+        return reelport.VisualColours.from_hex(background=t["bg"], surface=t["surface"], border=t["border"],
+                                               bar=t["accent"], bar_low=t["accent_soft"], peak=t["text"], hot=t["error"])
+    return of(theme.LIGHT), of(theme.DARK), theme.THEME["bg"] == theme.DARK["bg"]
 
 
 def colour(key: str, alpha: int = 255) -> QColor:
@@ -677,12 +699,35 @@ class Bar(Floating):
                 QTimer.singleShot(0, self.player.controls_shown)
 
 
+class VisualView(QWidget):
+    """Where reelport draws the visualizer: a native child window of the song panel, the size of a wide cover.
+    reelport makes its own swap chain on it and draws all of it; Qt paints it only until then (the card on the
+    panel's background, so it never shows black). Clicks, the wheel and the right-click menu go on to the panel."""
+
+    def __init__(self, panel: QWidget, native: bool):
+        super().__init__(panel)
+        self.native = native
+        if native:
+            self.setAttribute(Qt.WA_NativeWindow)
+            self.setAttribute(Qt.WA_DontCreateNativeAncestors)
+        self.setMouseTracking(True)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), colour("bg"))
+        p.setPen(QPen(colour("border"), 1))
+        p.setBrush(colour("surface"))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 16, 16)
+        p.end()
+
+
 class Panel(Floating):
     """What a song shows (the cover, or a note and the title) and what a file that can't be played shows (why,
     and what else to do with it), over the whole video window.
 
-    The stage 7d hook: when `visual_factory` is set (a callable taking the panel, giving a widget), a song
-    without a cover shows that widget (the visualizer) instead of the note."""
+    A song without a cover shows the visualizer (the widget `visual_factory` makes, a callable taking the panel)
+    where the cover would be, when `visual_wanted`; else the note."""
     visual_factory = None
 
     def __init__(self):
@@ -695,44 +740,70 @@ class Panel(Floating):
         self.subtitle = ""
         self.error = ""
         self.visual: QWidget | None = None
+        self.visual_wanted = True
+        self.song = False
         self.words = False  # the first paint leaves the words out (they follow at once): see paintEvent
         self.after_first_paint = None
 
     def show_song(self, title: str, subtitle: str, picture: QImage | None) -> None:
         self.error = ""
+        self.song = True
         self.title, self.subtitle, self.picture = title, subtitle, picture
-        if picture is None and Panel.visual_factory is not None and self.visual is None:
-            self.visual = Panel.visual_factory(self)
-        if self.visual is not None:
-            self.visual.setVisible(picture is None)
-        self.update()
+        self.show_visual()
 
     def show_error(self, title: str, text: str) -> None:
         self.title, self.error, self.subtitle, self.picture = title, text, "", None
+        self.song = False
+        self.show_visual()
+
+    def set_visual_wanted(self, on: bool) -> None:
+        self.visual_wanted = on
+        self.show_visual()
+
+    def visual_shown(self) -> bool:
+        return self.visual is not None and not self.visual.isHidden()
+
+    def show_visual(self) -> None:
+        """The visualizer for a song without a cover (when wanted and one can be made), else nothing."""
+        want = self.song and not self.error and self.picture is None and self.visual_wanted
+        if want and self.visual is None and self.visual_factory is not None:
+            self.visual = self.visual_factory(self)
         if self.visual is not None:
-            self.visual.hide()
+            self.visual.setGeometry(self.visual_rect())
+            self.visual.setVisible(want)
         self.update()
+
+    def layout_art(self) -> tuple[float, float, float]:
+        """(side, top, room): the cover's side, its top, and the height the bar leaves free."""
+        w, h = self.width(), self.height()
+        room = h - BAR_H - 2 * MARGIN
+        side = max(48.0, min(w * 0.5, room * 0.62, 520.0))
+        text_h = 30 + (22 if self.subtitle else 0) + (60 if self.error else 0)
+        art = 0.0 if self.error else side
+        return side, max(MARGIN, (room - art - 20 - text_h) / 2), room
+
+    def visual_rect(self):
+        """Where the visualizer goes: as tall as the cover and VISUAL_W times as wide (within the margins)."""
+        side, top, _room = self.layout_art()
+        vw = max(side, min(self.width() - 4 * MARGIN, side * VISUAL_W))
+        return QRect(round((self.width() - vw) / 2), round(top), round(vw), round(side))
 
     def resizeEvent(self, e) -> None:
         if self.visual is not None:
-            self.visual.setGeometry(self.rect())
+            self.visual.setGeometry(self.visual_rect())
 
     def paintEvent(self, e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.fillRect(self.rect(), colour("bg"))
-        w, h = self.width(), self.height()
-        room = h - BAR_H - 2 * MARGIN  # what the bar leaves free
-        side = max(48.0, min(w * 0.5, room * 0.62, 520.0))
+        w = self.width()
+        side, top, _room = self.layout_art()
         title_f = QFont(self.font())
         title_f.setPointSizeF(15 if not self.error else 13)
         title_f.setWeight(QFont.DemiBold)
         body_f = QFont(self.font())
         body_f.setPointSizeF(10)
-        text_h = 30 + (22 if self.subtitle else 0) + (60 if self.error else 0)
-        art = 0.0 if self.error else side
-        top = max(MARGIN, (room - art - 20 - text_h) / 2)
         first = not self.words
         if first:
             # The first paint: the cover (or the note) alone, then the words and the bar straight after. Qt's
@@ -755,7 +826,7 @@ class Panel(Floating):
                 p.setClipPath(clip)
                 p.drawImage(target, img)
                 p.restore()
-            elif self.visual is None or not self.visual.isVisible():
+            elif not self.visual_shown():
                 p.setPen(QPen(colour("border"), 1))
                 p.setBrush(colour("surface"))
                 p.drawRoundedRect(box, 16, 16)
@@ -943,8 +1014,12 @@ class Player(QObject):
         self._menus: list[QMenu] = []  # the menu on screen, kept alive while it is
         start = [Path(p) for p in items] if items else ([self.path] if self.path is not None else [])
         self.playlist = playlist.Playlist(start, 0)
+        self.visual_name = visual_choice(self.settings)
+        self.visual_attached = False
         self.bar = Bar()
         self.panel = Panel()
+        self.panel.visual_factory = self.make_visual
+        self.panel.visual_wanted = self.visual_name != "off"
         for w in (self.bar, self.panel):
             w.player = self
             w.own(self.video)
@@ -1024,6 +1099,53 @@ class Player(QObject):
             h = user32.SetWinEventHook(lo, hi, None, ctypes.cast(self._hook_proc, ctypes.c_void_p), pid.value, tid, 0)
             if h:
                 self._hooks.append(h)
+
+    # ---- the visualizer ----
+    def make_visual(self, panel: Panel) -> QWidget | None:
+        """The visualizer's window, with reelport drawing into it (None when reelport can't: the note instead)."""
+        view = VisualView(panel, self.native)
+        if not self.native:
+            return view
+        try:
+            self.session.visual_attach(int(view.winId()))
+            self.session.visual_style(reelport.Visual[self.visual_name.upper()] if self.visual_name != "off"
+                                      else reelport.Visual.OFF)
+        except (reelport.ReelportError, AttributeError, OSError):  # an older reelport, or no graphics device
+            view.deleteLater()
+            panel.visual_factory = None
+            return None
+        self.visual_attached = True
+        self.send_palettes()
+        QGuiApplication.styleHints().colorSchemeChanged.connect(self.send_palettes)
+        return view
+
+    def send_palettes(self, *_args) -> None:
+        if not self.visual_attached:
+            return
+        light, dark, is_dark = visual_palettes()
+        self._call(self.session.visual_colours, light, dark, reelport.Theme.DARK if is_dark else reelport.Theme.LIGHT)
+
+    def set_visualizer(self, name: str) -> None:
+        """Picks the visualizer ("bars", "levels" or "off") and keeps the choice in the settings."""
+        if name not in VISUALS:
+            return
+        self.visual_name = name
+        self.settings.setValue(VISUAL_KEY, name)
+        if self.visual_attached:
+            self._call(self.session.visual_style, reelport.Visual[name.upper()])
+        self.panel.set_visual_wanted(name != "off")
+        if self.sound_only:
+            self.notice(f"Visualizer: {VISUALS[name].split(' (')[0].lower()}")
+
+    def visual_menu(self, m: QMenu) -> QMenu:
+        group = []
+        for name, text in VISUALS.items():
+            a = m.addAction(text)
+            a.setCheckable(True)
+            a.setChecked(self.visual_name == name)
+            a.triggered.connect(lambda _=False, n=name: self.set_visualizer(n))
+            group.append(a)
+        return m
 
     def unhook(self) -> None:
         for h in self._hooks:
@@ -1168,6 +1290,9 @@ class Player(QObject):
         self.looper.stop()
         self.unhook()
         self.session.on_event(None)
+        if self.visual_attached:  # reelport stops drawing before the window it draws into can go
+            self.visual_attached = False
+            self._call(self.session.visual_attach, 0)
         self.bar.hide()
         self.panel.hide()
         if self.list_panel is not None:
@@ -1707,6 +1832,7 @@ class Player(QObject):
         add(m, "Playlist", "Ctrl+L", self.toggle_list, not self.mini, self.list_wanted)
         add(m, "Mini player", "Ctrl+M", self.toggle_mini, checked=self.mini)
         add(m, "Full screen", "F", self.toggle_fullscreen, checked=self.fullscreen)
+        self.visual_menu(m.addMenu("Visualizer for songs without a cover"))
         m.addSeparator()
         add(m, "Open files…", "Ctrl+O", self.open_files_dialog)
         add(m, "Play a folder…", "Ctrl+Shift+O", self.open_folder_dialog)

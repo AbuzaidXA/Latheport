@@ -26,6 +26,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QColor,
     QDesktopServices,
     QFont,
@@ -105,6 +106,7 @@ from .instance import (
     listen,
     parse_message,
 )
+from .quickplay import VISUAL_DEFAULT, VISUAL_KEY, VISUALS
 from .theme import THEME, apply_theme, restyle
 
 ASSETS = Path(__file__).resolve().parent / "assets"  # PyInstaller places them here too
@@ -2051,6 +2053,18 @@ class Window(Frameless, QWidget):
             menu.addAction(self.start_action)
             menu.addAction(self.default_action)
             menu.addAction(self.undefault_action)
+        self.visual_menu = menu.addMenu("Music visualizer")
+        self.visual_actions = {}
+        group = QActionGroup(self.visual_menu)  # one of the three, picked as a radio choice
+        for name, text in VISUALS.items():
+            act = self.visual_menu.addAction(text)
+            act.setCheckable(True)
+            act.setData(name)
+            group.addAction(act)
+            self.visual_actions[name] = act
+        group.triggered.connect(self._visual_picked)
+        self.visual_menu.aboutToShow.connect(self._refresh_visual_menu)
+        self._refresh_visual_menu()
         menu.addAction("Watch folders…", self.show_watch)
         self.update_action = QAction("Check for updates once a day", self)
         self.update_action.setCheckable(True)
@@ -2920,6 +2934,22 @@ class Window(Frameless, QWidget):
                                 else "Add to right-click menu")
         self.start_action.setText("Remove from Start menu" if start_menu_installed() else "Add to Start menu")
         self.undefault_action.setVisible(defaults.installed())
+
+    def _refresh_visual_menu(self) -> None:
+        current = str(self.settings.value(VISUAL_KEY, VISUAL_DEFAULT) or "")
+        current = current if current in VISUALS else VISUAL_DEFAULT
+        for name, act in self.visual_actions.items():
+            act.setChecked(name == current)
+
+    def _visual_picked(self, act: QAction) -> None:
+        self.set_visualizer(str(act.data()))
+
+    def set_visualizer(self, name: str) -> None:
+        """What a song without a cover shows in the player: bars, levels or the note (a player opened later
+        starts with it; one that is open keeps its own until changed there)."""
+        if name in VISUALS:
+            self.settings.setValue(VISUAL_KEY, name)
+        self._refresh_visual_menu()
 
     def choose_default_player(self) -> None:
         """Offers Latheport to Windows as a player (defaults.py) and opens Windows' Default apps page for it, where

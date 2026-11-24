@@ -30,6 +30,11 @@ FLAGS = ACCEPT_HANDOVER | HOST_INPUT
 SETTINGS_KEY = r"Software\Latheport\Latheport\player"
 HANDOVER_MS = 1500
 
+# What a song without a cover shows (the setting "player/visualizer"; the player and the main window's menu share it).
+VISUAL_KEY = "player/visualizer"
+VISUALS = {"bars": "Bars (the spectrum)", "levels": "Levels (a meter a channel)", "off": "Off (a music note)"}
+VISUAL_DEFAULT = "bars"
+
 
 def playable(path: str) -> bool:
     """Whether Latheport opens this file in the player (by its extension)."""
