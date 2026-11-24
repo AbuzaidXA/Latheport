@@ -673,10 +673,31 @@ def test_installing_an_engine_refreshes_the_formats(window, samples, monkeypatch
 
 
 def test_start_menu_error_without_a_message(monkeypatch, tmp_path):
+    from puretech_tray import shortcut
+
+    def fail(*a, **k):
+        raise RuntimeError("  \n")
     monkeypatch.setattr(gui, "start_menu_path", lambda: tmp_path / "x.lnk")
-    monkeypatch.setattr(gui.subprocess, "run", lambda *a, **k: gui.subprocess.CompletedProcess(a, 1, "", "  \n"))
+    monkeypatch.setattr(shortcut, "create_shortcut", fail)
     with pytest.raises(OSError, match="couldn't write the shortcut"):
         gui.install_start_menu()
+
+
+@pytest.mark.skipif(not gui.sys.platform.startswith("win"), reason="Windows shortcut")
+def test_the_start_menu_shortcut_carries_latheports_app_id(tmp_path, monkeypatch):
+    """Windows ties notifications (with buttons) and the Default apps entry to the shortcut's AppUserModelID:
+    it must be the id the running app takes."""
+    from puretech_tray import shortcut
+    lnk = tmp_path / "Programs" / "Latheport.lnk"
+    monkeypatch.setattr(gui, "start_menu_path", lambda: lnk)
+    gui.install_start_menu()
+    info = shortcut.read_shortcut(str(lnk))
+    assert info["app_id"] == gui.APP_ID == "Latheport.Latheport"
+    assert info["arguments"] == "-m latheport --gui" and gui.shortcut_target(lnk) == info["target"]
+    # the control: a shortcut with another id reads as another id
+    other = tmp_path / "other.lnk"
+    shortcut.create_shortcut(str(other), "Someone.Else", info["target"])
+    assert shortcut.read_shortcut(str(other))["app_id"] != gui.APP_ID
 
 
 # ---- Cancel, and closing the window while a conversion runs

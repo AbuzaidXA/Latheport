@@ -620,3 +620,24 @@ def test_the_player_answers_the_trays_status_and_commands(app, media, tmp_path, 
         assert p.remote("toggle") == "no"  # nothing after that
     finally:
         close_player(app, p, session)
+
+
+def test_making_latheport_the_default_turns_on_the_start_menu_shortcut(window):
+    """Default apps lists only desktop apps Start knows, so "Make Latheport the default player" turns the Start
+    menu shortcut on when it's off (the user's call, 2026-11-24); removing it from Default apps leaves the
+    shortcut to its own switch."""
+    s = window.switched
+    assert not s["start"] and not s["default"]
+    window.choose_default_player()
+    assert s["default"] and s["start"]
+    window.remove_default_player()
+    assert not s["default"] and s["start"]  # the shortcut stays
+
+
+def test_making_latheport_the_default_leaves_an_existing_shortcut_alone(window, monkeypatch):
+    from latheport import gui
+    window.switched["start"] = True
+    calls = []
+    monkeypatch.setattr(gui, "install_start_menu", lambda: calls.append(True))
+    window.choose_default_player()
+    assert window.switched["default"] and calls == []  # not rewritten when it's there

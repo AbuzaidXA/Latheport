@@ -109,7 +109,7 @@ from .instance import (
 from .quickplay import VISUAL_KEY, VISUALS, playable
 from .settings import KEEP_KEY, SettingsDialog
 from .theme import THEME, apply_theme, restyle
-from .tray import TrayIcon
+from .tray import APP_ID, TrayIcon
 
 ASSETS = Path(__file__).resolve().parent / "assets"  # PyInstaller places them here too
 DISCORD = "https://discord.gg/dRMRGCG9Fk"  # help, ideas and chat
@@ -3039,10 +3039,14 @@ class Window(Frameless, QWidget):
 
     def choose_default_player(self) -> None:
         """Offers Latheport to Windows as a player (defaults.py) and opens Windows' Default apps page for it, where
-        the user picks it for the kinds of files they want. Windows keeps that choice; Latheport never sets it."""
+        the user picks it for the kinds of files they want. Windows keeps that choice; Latheport never sets it.
+        Turns on the Start menu shortcut too when it's off: Default apps lists only desktop apps that Start knows
+        (the user's call, 2026-11-24). Removing Latheport from Default apps leaves the shortcut to its own switch."""
         try:
             if not defaults.installed() or defaults.outdated() or defaults.problems():
                 defaults.install()
+            if not start_menu_installed():
+                install_start_menu()
             defaults.open_settings()
             self.set_status("Latheport is offered as a player", "ok",
                             "Pick it for a kind of file in Windows' Default apps page, or right-click a file: "
@@ -3315,26 +3319,25 @@ def start_menu_installed() -> bool:
 
 
 def install_start_menu() -> None:
-    """A Start menu shortcut to this copy of Latheport. Windows writes .lnk files through COM,
-    which PowerShell reaches in one line; the paths travel as variables, never quoted into it."""
+    """A Start menu shortcut to this copy of Latheport, written through COM in this process (puretech-tray's
+    shortcut writer). It carries Latheport's AppUserModelID (the one gui.run gives the process), which is how
+    Windows ties the app's notifications and its Default apps entry to it."""
+    from puretech_tray.shortcut import create_shortcut
     if getattr(sys, "frozen", False):
         target, args, workdir = sys.executable, "", str(Path(sys.executable).parent)
     else:
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         target, args, workdir = str(pythonw if pythonw.exists() else sys.executable), "-m latheport --gui", ""
     lnk = start_menu_path()
-    lnk.parent.mkdir(parents=True, exist_ok=True)
-    script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CA_LNK); "
-              "$s.TargetPath = $env:CA_TARGET; $s.Arguments = $env:CA_ARGS; $s.WorkingDirectory = $env:CA_DIR; "
-              "$s.IconLocation = $env:CA_ICON; $s.Description = 'Convert, compress, edit or extract any file'; $s.Save()")
-    env = {**os.environ, "CA_LNK": str(lnk), "CA_TARGET": target, "CA_ARGS": args, "CA_DIR": workdir,
-           "CA_ICON": _icon_path()}
-    shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    proc = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", script], env=env,
-                          capture_output=True, text=True, creationflags=engines.NO_WINDOW, check=False)
-    if proc.returncode or not lnk.exists():
-        lines = (proc.stderr or "").strip().splitlines() or ["PowerShell couldn't write the shortcut"]
-        raise OSError(lines[-1])
+    try:
+        create_shortcut(str(lnk), APP_ID, target, arguments=args, working_dir=workdir or None,
+                        description="Convert, compress, edit or extract any file", icon_path=_icon_path())
+    except OSError:
+        raise
+    except Exception as exc:  # a COM failure comes as another kind of error
+        raise OSError(str(exc).strip() or "Windows couldn't write the shortcut") from exc
+    if not lnk.exists():
+        raise OSError("Windows couldn't write the shortcut")
 
 
 def remove_start_menu() -> None:
@@ -3395,7 +3398,7 @@ def run(files: list[str], mode: str, lock, after_update: dict | None = None) -> 
     app.setStyle("Fusion")
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Latheport.Latheport")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 
     # An update brings new right-click entries, and a moved app a new path: refresh a menu that
     # an older build or another folder registered, and a Start menu shortcut to another folder. Only the installed app does this, so running
