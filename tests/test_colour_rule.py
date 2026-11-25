@@ -128,7 +128,7 @@ def test_the_rule_is_what_the_conversion_uses_not_ffmpegs_own_guess(clips, tmp_p
     WebP take the other matrix's colours."""
     path, _ = clips["w544"]
     real = media.probe
-    monkeypatch.setattr(media, "probe", lambda src: dict(real(src), matrix=""))
+    monkeypatch.setattr(media, "probe", lambda src, **kw: dict(real(src, **kw), matrix=""))
     opts = {"video_size": "2160p"}
     png = _first(pipeline.convert(path, "png", tmp_path / "png", options=opts))
     webp = _first(pipeline.convert(path, "webp", tmp_path / "webp", options=opts))
@@ -195,7 +195,7 @@ def test_a_picture_laid_over_untagged_hd_keeps_its_colours_and_the_video_its_own
     out = _shown(pipeline.convert(hd, "mp4", tmp_path / "a", options=opts), "bt709")
     err = _patch_error(out, tmp_path, opts, hd)
     real = media.probe
-    monkeypatch.setattr(media, "probe", lambda src: dict(real(src), matrix=""))
+    monkeypatch.setattr(media, "probe", lambda src, **kw: dict(real(src, **kw), matrix=""))
     old = _shown(pipeline.convert(hd, "mp4", tmp_path / "b", options=opts), "bt709")
     monkeypatch.undo()
     old_err = _patch_error(old, tmp_path, opts, hd)

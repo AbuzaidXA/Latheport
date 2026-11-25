@@ -1,8 +1,9 @@
-"""M10 stage 10b4: video whose size crosses the HD/SD line in a conversion, the editor's paused still and saved frame,
-Backwards' first frame and joins, and the probes a conversion runs. Before and after, taking turns.
+"""M10 stage 10b4 and 10b5: video whose size crosses the HD/SD line in a conversion, and (10b5) named video put into a
+format that holds no name at its own size, the editor's paused still and saved frame, Backwards' first frame and
+joins, and the probes a conversion runs. Before and after, taking turns.
 
     python benchmarks/scorecard/m10cross.py [--rounds 2] [--before-src DIR] [--skip cross,still,reverse,time]
-        [--out benchmarks/scorecard/results/m10-cross-10b4.json]
+        [--out benchmarks/scorecard/results/m10-cross-10b5.json]
 
   before   Latheport's source at the last commit (--before-src: a folder holding its latheport folder)
   after    this tree
@@ -12,11 +13,13 @@ run is kept to 12 of the machine's logical processors (inherited by FFmpeg), so 
 
 cross    Colour patches (8 colours) as 1.5 s of 30 fps H.264: untagged 1280x720, 1280x544 (HD: BT.709 YUV), 720x480,
          1024x576, 640x360 (SD: BT.601), a phone's 1024x576 stored SD and turned upright by its rotation (576x1024
-         shown: HD), and named BT.709 1280x720, BT.601 720x480 and BT.601 1280x720 (a name goes with the file where the
-         format holds one; AVI loses it, so there it is put into the matrix players guess when that's another). Each
+         shown: HD), and named BT.709 1280x720, BT.601 720x480, BT.601 1280x720 and (10b5) BT.709 720x480 (a name goes
+         with the file where the format holds one; AVI loses it, so there it is put into the matrix players guess at
+         the output size when that's another, crossing the line or not). Each
          converted plain, at Video size 480p, cropped by hand to the top left quarter, and turned a quarter right,
          to MP4 and AVI; untagged 1280x720 at 480p and untagged 720x480 turned also to MKV, MOV, WebM, MPG, WMV, OGV;
-         and a 12 s untagged 1280x720 fitted in 1 MB (scaled to 560p) to MP4 and WebM. Each result read as players
+         named BT.601 1280x720 and BT.709 720x480 as they are to WMV, ASF and OGV; and a 12 s untagged 1280x720 fitted
+         in 1 MB (scaled to 560p) to MP4 and WebM. Each result read as players
          read it (the matrix it names, or the size's: F, FFmpeg; R, reelport's frame where it plays the format) and
          with the other matrix (O, the control): over its flat pixels, the distance to the nearest of the 8 colours
          drawn (PSNR, mean error). Pass: closer than the control by 3 dB. Results whose size doesn't cross the line
@@ -29,8 +32,11 @@ reverse  Frame-numbered 1920x1080 (pieces of 128 frames) at the same rates, Star
          Latheport keeps it: N rounding up and N rounding down) and 300 frames kept, Backwards, to AVI: every frame's
          number, which must run N + 299 down to N with nothing twice and nothing missing across the pieces' joins.
          Control: the source's frames N and N + 1 read as N and N + 1.
-time     A plain conversion of a 640x360 clip with sound to MP4, WMV and OGV, one side after the other in turns
-         (the order alternating): its wall time inside the process and how many times it ran ffprobe."""
+time     A plain conversion of a 640x360 clip with sound, one side after the other in turns (the order alternating):
+         MP4, MKV, WebM, MOV and AVI (Latheport's own MPEG-4 Part 2) into MP4, and the MP4 into WMV and OGV. Its wall
+         time inside the process, twice in the process (cold: the first, with ffprobe's or reelport's first call;
+         warm: the second, into another folder), how many times the first ran ffprobe, and the output's MD5 (the
+         same bytes before and after)."""
 
 from __future__ import annotations
 
@@ -49,7 +55,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-BEFORE_SRC = ROOT / "work" / "m10" / "before10b4"
+BEFORE_SRC = ROOT / "work" / "m10" / "before10b5"
 Q = ["-hide_banner", "-loglevel", "error", "-y", "-nostdin"]
 SETPARAMS = {"bt709": "bt709", "bt601": "bt470bg"}
 PATCHES = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255), (128, 128, 128),
@@ -58,12 +64,16 @@ PATCHES = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), 
 SOURCES = {"hd": ("1280x720", "bt709", "", 0), "w544": ("1280x544", "bt709", "", 0), "sd": ("720x480", "bt601", "", 0),
            "sd576": ("1024x576", "bt601", "", 0), "sd360": ("640x360", "bt601", "", 0),
            "phone": ("1024x576", "bt601", "", 90), "hd709": ("1280x720", "bt709", "bt709", 0),
-           "sd601": ("720x480", "bt601", "smpte170m", 0), "hd601": ("1280x720", "bt601", "smpte170m", 0)}
+           "sd601": ("720x480", "bt601", "smpte170m", 0), "hd601": ("1280x720", "bt601", "smpte170m", 0),
+           "sd709": ("720x480", "bt709", "bt709", 0)}
 CASES = {"plain": {}, "480p": {"video_size": "480p"}, "crop": {"area": "0,0,50,50"}, "turn": {"rotate": "right"}}
 MORE_FORMATS = ("mkv", "mov", "webm", "mpg", "wmv", "ogv")
 REELPORT_PLAYS = {"mp4", "mkv", "mov", "webm"}
 RATES = {"25": 25, "30000/1001": 30000 / 1001, "30": 30, "50": 50, "60": 60}
 STILL_N = (1, 10, 45, 46, 47, 100, 101)
+NAMELESS = ("wmv", "asf", "ogv")
+# the time job: source -> format (clip.<source>)
+TIMED = ("mp4>mp4", "mkv>mp4", "webm>mp4", "mov>mp4", "avi>mp4", "mp4>wmv", "mp4>ogv")
 KEEP = 300
 
 
@@ -120,9 +130,14 @@ def make_sources(ff: str, d: Path, skip: set) -> None:
         if "reverse" not in skip:
             numbered(ff, d / f"big{key}.mp4", rate, 420, (1920, 1080))
     if "time" not in skip:
-        subprocess.run([ff, *Q, "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=2", "-f", "lavfi", "-i",
-                        "sine=frequency=440:sample_rate=48000:duration=2", "-c:v", "libx264", "-preset", "veryfast",
-                        "-c:a", "aac", "-shortest", str(d / "clip.mp4")], check=True)
+        for ext, codecs in (("mp4", ["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac"]),
+                            ("mkv", ["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac"]),
+                            ("webm", ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus"]),
+                            ("mov", ["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac"]),
+                            ("avi", ["-c:v", "mpeg4", "-q:v", "3", "-c:a", "libmp3lame"])):
+            subprocess.run([ff, *Q, "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=2", "-f", "lavfi", "-i",
+                            "sine=frequency=440:sample_rate=48000:duration=2", *codecs, "-shortest",
+                            str(d / f"clip.{ext}")], check=True)
 
 
 # ---------------------------------------------------------------- measures
@@ -207,6 +222,7 @@ def job_cross(src_dir: Path, work: Path) -> dict:
     ff = engines.find("ffmpeg")
     plan = [(s, c, f) for s in SOURCES for c in CASES for f in ("mp4", "avi")]
     plan += [("hd", "480p", f) for f in MORE_FORMATS] + [("sd", "turn", f) for f in MORE_FORMATS]
+    plan += [(src, "plain", f) for src in ("hd601", "sd709") for f in NAMELESS]
     plan += [("long", "fit", f) for f in ("mp4", "webm")]
     out: dict = {"rows": []}
     for s, c, f in plan:
@@ -360,8 +376,9 @@ def job_reverse(rate: str, src_dir: Path, work: Path) -> dict:
     return out
 
 
-def job_time(fmt: str, src_dir: Path, work: Path) -> dict:
+def job_time(job: str, src_dir: Path, work: Path) -> dict:
     from latheport import pipeline
+    src, fmt = job.split(">")
     calls = {"ffprobe": 0, "ffmpeg": 0}
     real = subprocess.run
 
@@ -373,11 +390,15 @@ def job_time(fmt: str, src_dir: Path, work: Path) -> dict:
     subprocess.run = counted
     try:
         t0 = time.perf_counter()
-        pipeline.convert(src_dir / "clip.mp4", fmt, work / fmt, options={})
+        dst = pipeline.convert(src_dir / f"clip.{src}", fmt, work / "cold", options={})
         took = time.perf_counter() - t0
+        first = dict(calls)
+        t0 = time.perf_counter()
+        pipeline.convert(src_dir / f"clip.{src}", fmt, work / "warm", options={})
+        warm = time.perf_counter() - t0
     finally:
         subprocess.run = real
-    return {"fmt": fmt, "wall_s": round(took, 4), **calls}
+    return {"fmt": job, "wall_s": round(took, 4), "warm_s": round(warm, 4), **first, "md5": md5(dst)}
 
 
 def child(side: str, kind: str, arg: str, src_dir: Path, work: Path) -> None:
@@ -395,7 +416,7 @@ def child(side: str, kind: str, arg: str, src_dir: Path, work: Path) -> None:
 # ---------------------------------------------------------------- the parent
 
 def run_side(side: str, kind: str, arg: str, args, keep: Path, src_dir: Path) -> dict:
-    work = keep / side / kind / arg.replace("/", "_")
+    work = keep / side / kind / arg.replace("/", "_").replace(">", "-to-")
     work.mkdir(parents=True, exist_ok=True)
     src = str(args.before_src if side == "before" else ROOT)
     env = dict(os.environ, M10CROSS_SRC=src)
@@ -451,7 +472,7 @@ def main() -> None:
     ap.add_argument("--time-reps", type=int, default=6)
     ap.add_argument("--before-src", type=Path, default=BEFORE_SRC)
     ap.add_argument("--skip", default="")
-    ap.add_argument("--out", type=Path, default=HERE / "results" / "m10-cross-10b4.json")
+    ap.add_argument("--out", type=Path, default=HERE / "results" / "m10-cross-10b5.json")
     args = ap.parse_args()
     args.before_src = args.before_src.resolve()
     try:
@@ -466,8 +487,8 @@ def main() -> None:
     make_sources(engines.find("ffmpeg"), keep / "src", skip)
     print(f"sources made ({time.perf_counter() - t0:.0f} s)", flush=True)
     wall = time.perf_counter()
-    res: dict = {"scorecard": "M10 stage 10b4: crossing the HD/SD line, the editor's still and saved frame, Backwards, "
-                              "probes (before and after, taking turns)",
+    res: dict = {"scorecard": "M10 stage 10b4/10b5: crossing the HD/SD line, named video into formats without names, "
+                              "the editor's still and saved frame, Backwards, probes (before and after, taking turns)",
                  "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "machine": meas.machine(),
                  "rounds": args.rounds, "cross": [], "still": [], "reverse": [], "time": []}
     jobs = ([("cross", "-")] if "cross" not in skip else []) + ([("still", r) for r in RATES] if "still" not in skip else []) + \
@@ -489,21 +510,25 @@ def main() -> None:
             meas.save(res, args.out)
     if "time" not in skip:
         for rep in range(args.time_reps):
-            for j, fmt in enumerate(("mp4", "wmv", "ogv")):
+            for j, job in enumerate(TIMED):
                 for side in (("before", "after") if (rep + j) % 2 == 0 else ("after", "before")):
-                    row = run_side(side, "time", fmt, args, keep / f"t{rep}", keep / "src")
+                    row = run_side(side, "time", job, args, keep / f"t{rep}", keep / "src")
                     row["rep"] = rep
                     res["time"].append(row)
+                    print(f"t{rep} {job} {side}: {row.get('error') or row['wall_s']}", flush=True)
+            meas.save(res, args.out)
         summary = {}
-        for fmt in ("mp4", "wmv", "ogv"):
+        for job in TIMED:
             for side in ("before", "after"):
-                rows = [r for r in res["time"] if r.get("fmt") == fmt and r["side"] == side and "error" not in r]
+                rows = [r for r in res["time"] if r.get("fmt") == job and r["side"] == side and "error" not in r]
                 if rows:
-                    summary[f"{fmt} {side}"] = {"median_s": round(statistics.median(r["wall_s"] for r in rows), 4),
+                    summary[f"{job} {side}"] = {"median_s": round(statistics.median(r["wall_s"] for r in rows), 4),
                                                 "min_s": min(r["wall_s"] for r in rows),
                                                 "max_s": max(r["wall_s"] for r in rows),
+                                                "warm_median_s": round(statistics.median(r["warm_s"] for r in rows), 4),
                                                 "ffprobe": sorted({r["ffprobe"] for r in rows}),
-                                                "ffmpeg": sorted({r["ffmpeg"] for r in rows}), "n": len(rows)}
+                                                "ffmpeg": sorted({r["ffmpeg"] for r in rows}),
+                                                "md5": sorted({r["md5"] for r in rows}), "n": len(rows)}
         res["time_summary"] = summary
         print(json.dumps(summary, indent=1), flush=True)
     res["kept"] = keep.name

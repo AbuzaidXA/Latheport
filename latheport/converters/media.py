@@ -151,11 +151,17 @@ def own_matrix(width, height, color_space, rgb: bool = False) -> str:
 RGB_PIXELS = re.compile(r"rgb|bgr|gbr|pal8|bayer")  # ffprobe's pix_fmt of pictures stored as RGB (or a palette)
 
 
-def probe(src: Path) -> dict:
+def probe(src: Path, quick: bool = False) -> dict:
     """duration (s), width, height, fps, audio (bool) and rate (Hz) of a sound or video file, and for a video the
     matrix FFmpeg must be told to read its colours with ("matrix": guessed_matrix) and whether its pictures are
     stored as RGB ("rgb": a GIF, PNG in MOV, raw BGR in AVI...), and "colours": the matrix its YUV was made with
-    ("own": own_matrix), whether it names one, and whether its size as stored is HD ("hd": hd_colours)."""
+    ("own": own_matrix), whether it names one, and whether its size as stored is HD ("hd": hd_colours).
+    Asked of ffprobe (about 40 ms). quick: reelport answers when it reads every fact (a tenth of a millisecond;
+    reelport_streams), else ffprobe; its duration and fps can differ from ffprobe's in the last digits, so only a
+    caller that times nothing passes it."""
+    streams = reelport_streams(src) if quick else None
+    if streams is not None:
+        return _facts(*streams)
     from ..assurance import _ffprobe
     exe = _ffprobe()
     if not exe:
@@ -168,11 +174,43 @@ def probe(src: Path) -> dict:
                          check=False, timeout=60, creationflags=engines.NO_WINDOW, stdin=subprocess.DEVNULL)
     info = json.loads(out.stdout or "{}")
     streams = [st for st in info.get("streams", []) if not (st.get("disposition") or {}).get("attached_pic")]
-    facts = {"duration": 0.0, "audio": False, "rate": 48000}
     try:
-        facts["duration"] = float(info["format"]["duration"])
+        duration = float(info["format"]["duration"])
     except (KeyError, TypeError, ValueError):
-        pass
+        duration = 0.0
+    return _facts(duration, streams)
+
+
+def reelport_streams(src: Path) -> tuple[float, list[dict]] | None:
+    """(duration, streams in ffprobe's shape) from reelport's probe, or None when it can't stand in for ffprobe:
+    reelport isn't there or can't read the file, or a track lacks a fact probe needs (a video's size, pixel format
+    or matrix: reelport names them only for the codecs whose headers it reads; a sound's rate), or a video file
+    shows no video track."""
+    try:
+        import reelport
+        m = reelport.probe(src)
+    except (ImportError, OSError, RuntimeError, AttributeError, ValueError):
+        return None
+    streams = []
+    for t in m.get("tracks", []):
+        if t.get("kind") == "video":
+            if not (t.get("width") and t.get("height") and t.get("pix_fmt") and t.get("color_space")):
+                return None
+            streams.append({"codec_type": "video", "width": int(t["width"]), "height": int(t["height"]),
+                            "avg_frame_rate": f"{float(t.get('fps') or 0.0)}/1", "color_space": t["color_space"],
+                            "pix_fmt": t["pix_fmt"], "side_data_list": [{"rotation": int(t.get("rotation") or 0)}]})
+        elif t.get("kind") == "sound":
+            if not t.get("rate"):
+                return None
+            streams.append({"codec_type": "audio", "sample_rate": str(int(t["rate"]))})
+    if not any(st["codec_type"] == "video" for st in streams) and src.suffix.lower().lstrip(".") in VIDEO_IN:
+        return None
+    return float(m.get("duration") or 0.0), streams
+
+
+def _facts(duration: float, streams: list[dict]) -> dict:
+    """probe's facts from the file's length and its streams as ffprobe shows them (attached pictures left out)."""
+    facts = {"duration": duration, "audio": False, "rate": 48000}
     for st in streams:
         if st.get("codec_type") == "video" and st.get("width") and "width" not in facts:
             facts["width"], facts["height"] = int(st["width"]), int(st["height"])
@@ -414,21 +452,23 @@ NAMELESS = {"avi", "wmv", "asf", "ogv"}  # their video can't carry a matrix's na
 
 
 def _keep_matrix(args: list[str], colours: dict, info: dict, fmt: str, short: int = 0) -> list[str]:
-    """args for YUV video whose size crosses the HD/SD line (hd_colours): an HD video made SD by Video size, a fit
-    or a crop, an SD one turned on its side. colours: the source's (probe's "colours", {} for RGB pictures).
-    A video that names no matrix is named with the one its YUV was made with, last in the chain, where fmt holds a
-    name (the pixels as they are), and put into the one players read the new size with where it doesn't (AVI, WMV,
-    ASF, OGV). A video that names one keeps the name where fmt holds it, and where it doesn't is put into the one
-    players will read it with, when that's another. Anything that doesn't cross the line is left as it is.
+    """args for YUV video read with the wrong matrix unless told: colours: the source's (probe's "colours", {} for
+    RGB pictures). A video that names no matrix and whose size crosses the HD/SD line (hd_colours: an HD video made
+    SD by Video size, a fit or a crop, an SD one turned on its side) is named with the one its YUV was made with,
+    last in the chain, where fmt holds a name (the pixels as they are), and put into the one players read the new
+    size with where it doesn't (AVI, WMV, ASF, OGV). A video that names one keeps the name where fmt holds it; where
+    it doesn't, players guess by the size, so it is put into the matrix they'll guess at the output size when that's
+    another (BT.601 HD, BT.709 SD), whether or not its size crosses the line. Anything else is left as it is.
     info: the picture's size after the effects; short: as _output_size."""
     own = colours.get("own", "")
     if not own:
         return args
     out = _output_size(info["width"], info["height"], fmt, short)
-    if hd_colours(*out) == colours["hd"]:  # on the same side of the line: as before
-        return args
-    if colours["named"] and (fmt not in NAMELESS or hd_colours(*out) == (own == "bt709")):
-        return args  # the name goes with it, or players' guess at the new size is the matrix it names
+    if colours["named"]:
+        if fmt not in NAMELESS or hd_colours(*out) == (own == "bt709"):
+            return args  # the name goes with it, or players' guess at the output size is the matrix it names
+    elif hd_colours(*out) == colours["hd"]:
+        return args  # names none and stays on its side of the line: players read it as before
     name = "bt709" if own == "bt709" else "smpte170m"
     if fmt in NAMELESS:
         tail, extra = (f"setparams=colorspace={name},scale=out_color_matrix={yuv_matrix(*out)[0]}:out_range=tv,"
@@ -968,7 +1008,10 @@ def _animation_settings(src: str, dst: str) -> tuple:
            notes=_video_notes, options=_gif_video_settings)
 def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
     args = video_args(dst_fmt)
-    info = probe(src)
+    plain = not (option("start") or option("end") or option("loudness") or option("target_size") or _effects_set()
+                 or option("speech_subs"))
+    # the plain path times nothing: reelport's probe (a tenth of a millisecond) when it reads every fact it needs
+    info = probe(src, quick=plain and src_fmt != "gif")
     if src_fmt != "gif":
         args = _rate_it_takes(args, src, info)
     # pictures (a GIF, and every picture format through one) and RGB-coded video go into YUV as players will read it
@@ -984,8 +1027,7 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
             args = _into_yuv(args, info, dst_fmt)
         ffmpeg(src, dst, args)
         return
-    if not (option("start") or option("end") or option("loudness") or option("target_size") or _effects_set()
-            or option("speech_subs")):
+    if plain:
         ffmpeg(src, dst, _into_yuv(args, info, dst_fmt) if rgb else _keep_matrix(args, colours, info, dst_fmt))
         return
     # what's laid over goes into the video's YUV as players will read it (the frames themselves don't change); on

@@ -3,6 +3,8 @@ or more wide or more than 576 lines, else BT.601: media.hd_colours) is named wit
 or, in a format that holds no name (AVI, WMV, ASF, OGV), put into the one players read the new size with; anything
 else is left as it was. The editor's paused still and saved frame are the frame it shows, Backwards starts on the
 frame Start at names with nothing twice or missing where its pieces meet, and a conversion asks ffprobe once.
+10b5: a video that names its matrix, put into a format that holds no name, is put into the matrix players will guess
+at the output size when that's another, whether its size crosses the line or not (named BT.601 HD, BT.709 SD).
 Every check has a control that must fail."""
 
 from __future__ import annotations
@@ -91,7 +93,8 @@ def clips(tmp_path_factory):
             "phone": _source(d / "phone.mp4", "1024x576", "bt601", rotation=90),
             "hd709": _source(d / "hd709.mp4", "1280x720", "bt709", "bt709"),
             "sd601": _source(d / "sd601.mp4", "720x480", "bt601", "smpte170m"),
-            "hd601": _source(d / "hd601.mp4", "1280x720", "bt601", "smpte170m")}
+            "hd601": _source(d / "hd601.mp4", "1280x720", "bt601", "smpte170m"),
+            "sd709": _source(d / "sd709.mp4", "720x480", "bt709", "bt709")}
 
 
 def test_own_matrix_is_the_name_or_the_size_as_stored():
@@ -119,10 +122,16 @@ def _colours(own: str, size: tuple[int, int], named: bool = False) -> dict:
     ("bt601", False, (720, 480), (720, 480), "480p", "avi", "as it is"),    # SD kept SD
     ("bt709", True, (1280, 720), (1280, 720), "480p", "mp4", "as it is"),   # the name goes with the file
     ("bt601", True, (1280, 720), (1280, 720), "480p", "avi", "as it is"),   # players' guess at SD is its BT.601
-    ("bt601", True, (1280, 720), (1280, 720), None, "avi", "as it is"),     # doesn't cross (open: guessed BT.709)
+    ("bt601", True, (1280, 720), (1280, 720), None, "avi", "into bt709"),   # named BT.601 HD: players guess BT.709
+    ("bt601", True, (1280, 720), (720, 1280), None, "ogv", "into bt709"),   # ... turned, still HD
+    ("bt709", True, (720, 480), (720, 480), None, "wmv", "into bt601"),     # named BT.709 SD: players guess BT.601
+    ("bt709", True, (720, 480), (720, 480), None, "asf", "into bt601"),
+    ("bt709", True, (1280, 720), (1280, 720), None, "avi", "as it is"),     # the guess at HD is its BT.709
+    ("bt601", True, (720, 480), (720, 480), None, "ogv", "as it is"),       # the guess at SD is its BT.601
+    ("bt601", True, (1280, 720), (1280, 720), None, "mp4", "as it is"),     # MP4 holds the name
     ("", False, (1280, 720), (1280, 720), "480p", "mp4", "as it is"),       # RGB pictures: _into_yuv's
 ])
-def test_keep_matrix_names_or_converts_only_what_crosses_the_line(own, named, src, size, video_size, fmt, want):
+def test_keep_matrix_names_or_converts_only_what_players_would_misread(own, named, src, size, video_size, fmt, want):
     tokens = registry.running(options.clean({"video_size": video_size} if video_size else {}), [], [])
     try:
         args = media.video_args(fmt)
@@ -173,8 +182,10 @@ def test_video_made_sd_or_hd_keeps_its_colours_as_players_read_it(clips, tmp_pat
 @needs_ffmpeg
 def test_what_doesnt_cross_the_line_is_left_as_it_was(clips, tmp_path, monkeypatch):
     """Untagged HD kept HD (turned: 720x1280, and to AVI), untagged SD kept SD (480p), a named HD file made SD, a
-    named BT.601 HD one made SD in AVI (players' guess is its matrix) and in AVI at its size, and each as it is: the same file as the chain without this stage's step (_keep_matrix doing nothing). Control: a
-    case that crosses the line comes out another file that way, so the comparison can tell."""
+    named BT.601 HD one made SD in AVI (players' guess is its matrix), named BT.709 HD and BT.601 SD in AVI at their
+    size (the guess is theirs), and each as it is: the same file as the chain without this step (_keep_matrix doing
+    nothing). Controls: a case that crosses the line, and named BT.601 HD in AVI at its size (10b5), come out
+    another file that way, so the comparison can tell."""
     import hashlib
 
     def run(src: str, opts: dict, fmt: str, where: str, old: bool) -> Path:
@@ -195,12 +206,40 @@ def test_what_doesnt_cross_the_line_is_left_as_it_was(clips, tmp_path, monkeypat
     for i, (src, opts, fmt) in enumerate((("hd", {"rotate": "right"}, "mp4"), ("hd", {"rotate": "right"}, "avi"),
                                           ("sd", {"video_size": "480p"}, "mp4"), ("hd709", {"video_size": "480p"}, "mp4"),
                                           ("hd", {}, "mp4"), ("sd", {}, "avi"), ("hd709", {}, "mkv"),
-                                          ("hd601", {"video_size": "480p"}, "avi"), ("hd601", {}, "avi"))):
+                                          ("hd601", {"video_size": "480p"}, "avi"), ("hd709", {}, "avi"),
+                                          ("sd601", {}, "avi"))):
         new, old = run(src, opts, fmt, f"n{i}", False), run(src, opts, fmt, f"o{i}", True)
         assert same(new, old), (src, opts, fmt)
     # control: untagged HD made 480p is another file (named BT.709) than the old chain's
     new, old = run("hd", {"video_size": "480p"}, "mp4", "cn", False), run("hd", {"video_size": "480p"}, "mp4", "co", True)
     assert not same(new, old) and _players(new) == "bt709" and _players(old) == "bt601"
+    new, old = run("hd601", {}, "avi", "dn", False), run("hd601", {}, "avi", "do", True)
+    assert not same(new, old)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("src,opts,fmt", [("hd601", {}, "avi"), ("hd601", {"rotate": "right"}, "avi"),
+                                          ("hd601", {}, "wmv"), ("hd601", {}, "ogv"), ("sd709", {}, "avi"),
+                                          ("sd709", {}, "asf")])
+def test_a_named_video_in_a_format_without_names_is_read_right_at_its_size(clips, tmp_path, src, opts, fmt):
+    """Named BT.601 HD and named BT.709 SD put into AVI, WMV, ASF or OGV at their size: the name is lost and players
+    read the result by its size (_players), which now gives the colours drawn; the control, the matrix the source
+    names (what players needed before, but can't know), is off by several levels. The old chain is the other
+    control: read by its size it was several levels off (the 4 known failures of 10b4)."""
+    out = pipeline.convert(clips[src], fmt, tmp_path / "o", options=opts)
+    st = _probe(out)
+    assert str(st.get("color_space") or "unknown") == "unknown"  # no name in these formats
+    read = _players(out)
+    assert read == ("bt709" if src == "hd601" else "bt601")
+    named = "bt601" if src == "hd601" else "bt709"
+    good, bad = _error(out, read), _error(out, named)
+    assert good < 3.0, (good, bad)
+    assert bad > good + 4.0, (good, bad)
+    old = tmp_path / f"old.{fmt}"
+    subprocess.run([FFMPEG, *Q, "-i", str(clips[src]), *media.VIDEO_ARGS[fmt], str(old)], check=True,
+                   creationflags=engines.NO_WINDOW)
+    if not opts:
+        assert _error(old, read) > _error(out, read) + 4.0
 
 
 @needs_ffmpeg
@@ -273,7 +312,7 @@ def test_a_plain_conversion_probes_the_file_once(clips, tmp_path, monkeypatch, f
     the count is of real calls (it sees the one)."""
     calls = []
     real = media.probe
-    monkeypatch.setattr(media, "probe", lambda src: calls.append(src) or real(src))
+    monkeypatch.setattr(media, "probe", lambda src, **kw: calls.append(src) or real(src, **kw))
     pipeline.convert(clips["sd"], fmt, tmp_path / fmt, options={})
     assert len(calls) == 1, calls
 
