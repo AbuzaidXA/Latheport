@@ -127,9 +127,20 @@ def matrix_filters(matrix: str) -> list[str]:
     return [f"setparams=colorspace={matrix}"] if matrix else []
 
 
+def yuv_matrix(width: int, height: int) -> tuple[str, str]:
+    """(FFmpeg's scale name, the name a video carries) of the matrix RGB goes into YUV with for a video of this size:
+    the one players read it with when it names none (hd_colours). The video names it too where its format holds a
+    name (MP4, MOV, MKV, WebM, MPG and the rest of H.264's; not AVI, WMV, ASF or OGV)."""
+    return ("bt709", "bt709") if hd_colours(width, height) else ("bt601", "smpte170m")
+
+
+RGB_PIXELS = re.compile(r"rgb|bgr|gbr|pal8|bayer")  # ffprobe's pix_fmt of pictures stored as RGB (or a palette)
+
+
 def probe(src: Path) -> dict:
     """duration (s), width, height, fps, audio (bool) and rate (Hz) of a sound or video file, and for a video the
-    matrix FFmpeg must be told to read its colours with ("matrix": guessed_matrix)."""
+    matrix FFmpeg must be told to read its colours with ("matrix": guessed_matrix) and whether its pictures are
+    stored as RGB ("rgb": a GIF, PNG in MOV, raw BGR in AVI...)."""
     from ..assurance import _ffprobe
     exe = _ffprobe()
     if not exe:
@@ -137,7 +148,7 @@ def probe(src: Path) -> dict:
         raise ConversionError("FFmpeg's ffprobe is missing: reinstall FFmpeg")
     out = subprocess.run([exe, "-v", "error", "-protocol_whitelist", "file", "-show_entries",
                           ("format=duration:stream=codec_type,width,height,avg_frame_rate,sample_rate,disposition"
-                           ",color_space:stream_side_data=rotation"),
+                           ",color_space,pix_fmt:stream_side_data=rotation"),
                           "-of", "json", str(src)], capture_output=True, text=True, encoding="utf-8", errors="replace",
                          check=False, timeout=60, creationflags=engines.NO_WINDOW, stdin=subprocess.DEVNULL)
     info = json.loads(out.stdout or "{}")
@@ -151,6 +162,7 @@ def probe(src: Path) -> dict:
         if st.get("codec_type") == "video" and st.get("width") and "width" not in facts:
             facts["width"], facts["height"] = int(st["width"]), int(st["height"])
             facts["matrix"] = guessed_matrix(st["width"], st["height"], st.get("color_space"))  # the size as stored
+            facts["rgb"] = bool(RGB_PIXELS.search(str(st.get("pix_fmt") or "")))
             turned = next((sd.get("rotation") for sd in st.get("side_data_list") or [] if "rotation" in sd), 0)
             if round(float(turned or 0)) % 180 == 90:  # a phone's upright video: FFmpeg turns the frames
                 facts["width"], facts["height"] = facts["height"], facts["width"]
@@ -168,6 +180,9 @@ def probe(src: Path) -> dict:
 
 # ---- cutting: Start at / End at
 
+SEEK_SLACK = 0.0005  # s: half the millisecond a time is kept to (options.parse_time)
+
+
 def _span(info: dict) -> tuple[float, float]:
     """(start, length) chosen for this file, in seconds; ConversionError when it's outside the file."""
     start = parse_time(option("start")) if option("start") else 0.0
@@ -184,7 +199,10 @@ def _cut(info: dict, video: bool) -> tuple[list[str], list[str]]:
     if not option("start") and not option("end"):
         return [], []
     start, length = _span(info)
-    before = ["-ss", f"{start:.3f}"] if start else []
+    # times are kept to the millisecond, and FFmpeg drops every frame before the one it's given: half a millisecond
+    # earlier keeps the frame whose time rounds to it (a Start at set on a paused frame at 1.5667 s is 1.567)
+    seek = start - SEEK_SLACK if video else start
+    before = ["-ss", f"{seek:.4f}"] if start else []
     after = ["-t", f"{length:.3f}"] if option("end") else []
     # one frame of video, or a sound frame and the encoder's padding, either way
     within = max(1.0 / info.get("fps", 25.0) if video else 0.0, 0.06)
@@ -238,8 +256,9 @@ def _audio_kbps(total: float) -> int:
     return 128 if total > 1200 else 96 if total > 500 else 64
 
 
-def _fit_video(args: list[str], info: dict, length: float, dst: Path) -> tuple[list[str], list[str] | None]:
-    """(args, first-pass args or None) that keep a video at most target_size MB."""
+def _fit_video(args: list[str], info: dict, length: float, dst: Path) -> tuple[list[str], list[str] | None, int]:
+    """(args, first-pass args or None, the short side it's scaled down to or 0) that keep a video at most
+    target_size MB."""
     target = option("target_size")
     total = target * 8 * 1024 * 1024 * SIZE_SHARE / max(length, 0.1) / 1000  # kbit/s
     audio = _audio_kbps(total) if info.get("audio") else 0
@@ -248,6 +267,7 @@ def _fit_video(args: list[str], info: dict, length: float, dst: Path) -> tuple[l
         raise ConversionError(f"{show_time(length)} of video can't fit in {target} MB: pick a bigger size or cut it shorter")
     args = list(args)
     codec = args[args.index("-c:v") + 1]
+    scaled = 0
     w, h, fps = info.get("width", 1280), info.get("height", 720), info.get("fps", 30.0)
     if option("fps"):
         fps = float(option("fps"))
@@ -260,6 +280,7 @@ def _fit_video(args: list[str], info: dict, length: float, dst: Path) -> tuple[l
         short = max(240, int(math.sqrt(video * 1000 / 0.04 / fps * min(w, h) / max(w, h))) // 2 * 2)
         if short < min(w, h):
             args = _with_filters(args, [_short_side(short)])
+            scaled = short
             why = f"Scaled down to {short}p so the picture stays clear at this size"
             long_side = round(max(w, h) * short / min(w, h) / 2) * 2
             expect("width", short if w < h else long_side, why, within=2)
@@ -279,13 +300,13 @@ def _fit_video(args: list[str], info: dict, length: float, dst: Path) -> tuple[l
     args[i:i] = rate
     expect("file_size", float(target), f"Fit in {target} MB", at_most=True)
     if codec not in TWO_PASS:
-        return args, None
+        return args, None, scaled
     log = str(dst.with_name(dst.stem + "-pass"))
     first = list(args)
     k = first.index("-c:a")
     del first[k:k + 2]
     first = [*first, "-an", "-pass", "1", "-passlogfile", log, "-f", "null"]
-    return [*args, "-pass", "2", "-passlogfile", log], first
+    return [*args, "-pass", "2", "-passlogfile", log], first, scaled
 
 
 # MP3 and MP2 have fixed bitrates, and the encoder rounds up to the next one: take the one below
@@ -340,6 +361,36 @@ def _with_filters(args: list[str], filters: list[str]) -> list[str]:
     return ["-vf", ",".join(filters), *args]
 
 
+def _output_size(w: int, h: int, fmt: str, short: int = 0) -> tuple[int, int]:
+    """The size a w x h picture comes out at in fmt: Video size (or short, a short side chosen to fit a file size)
+    as _short_side scales it, then the format's even sizes (EVEN, EVEN_THEORA)."""
+    size = option("video_size")
+    n = int(str(size).rstrip("p")) if size else short
+    if n and w >= h:
+        w, h = round(w * min(n, h) / h / 2) * 2, min(n, h)
+    elif n:
+        w, h = min(n, w), round(h * min(n, w) / w / 2) * 2
+    args = VIDEO_ARGS[fmt]
+    if EVEN_THEORA[1] in args:
+        grow = max(1, THEORA_MIN / min(w, h))
+        return int(w * grow / 2 + 0.5) * 2, int(h * grow / 2 + 0.5) * 2
+    return (w // 2 * 2, h // 2 * 2) if EVEN[1] in args else (w, h)
+
+
+def _into_yuv(args: list[str], info: dict, fmt: str, short: int = 0) -> list[str]:
+    """args for RGB pictures (a GIF, RGB-coded video) made into fmt's YUV video: put into it last in the chain with
+    the matrix players read a video of the size it comes out at with (yuv_matrix; FFmpeg alone would use BT.601),
+    and named so. info: the picture's size after the effects; short: as _output_size."""
+    scale, name = yuv_matrix(*_output_size(info["width"], info["height"], fmt, short))
+    into = f"scale=out_color_matrix={scale}:out_range=tv,format=yuv420p"
+    args = list(args)
+    if "-vf" in args:
+        args[args.index("-vf") + 1] += f",{into}"
+    else:
+        args = ["-vf", into, *args]
+    return [*args, "-colorspace", name]
+
+
 def _picture_filters() -> list[str]:
     fps, size = option("fps"), option("video_size")
     return ([f"fps={int(fps)}"] if fps else []) + ([_short_side(int(str(size).rstrip("p")))] if size else [])
@@ -368,9 +419,13 @@ def audio_args(fmt: str) -> list[str]:
 
 
 def animation_args(fps: int, width: int, tail: list[str]) -> list[str]:
+    """A GIF's or WebP's -vf and the rest. Each of its frames is the video's frame on screen at that time (to the
+    millisecond), so the first is the frame it starts on: FFmpeg's fps on its own takes the last frame within half
+    a frame of each time, the next frame or two of a 25, 30 or 60 fps video."""
     size = option("video_size")
     scale = _short_side(int(str(size).rstrip("p"))) if size else f"scale='min({width},iw)':-1"
-    return ["-vf", f"fps={int(option('fps', fps))},{scale}:flags=lanczos{tail[0]}", *tail[1:]]
+    pick = f"setpts=PTS-{2 * SEEK_SLACK:g}/TB,fps={int(option('fps', fps))}:round=up"
+    return ["-vf", f"{pick},{scale}:flags=lanczos{tail[0]}", *tail[1:]]
 
 
 def _gif_args() -> list[str]:
@@ -858,21 +913,25 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
     args = video_args(dst_fmt)
     if src_fmt != "gif":
         args = _rate_it_takes(args, src)
+    info = probe(src)
+    # pictures (a GIF, and every picture format through one) and RGB-coded video go into YUV as players will read it
+    rgb = src_fmt == "gif" or info.get("rgb", False)
     if src_fmt == "gif":
         if _effects_set():
-            info = probe(src)
             filters, png, info = picture_effects(info, dst.parent, sized_later=bool(option("video_size")))
-            args = with_effects(args, filters, png)
+            args = with_effects(_into_yuv(args, info, dst_fmt), filters, png)
             timed(info, [], [])
+        else:
+            args = _into_yuv(args, info, dst_fmt)
         ffmpeg(src, dst, args)
         return
     if not (option("start") or option("end") or option("loudness") or option("target_size") or _effects_set()
             or option("speech_subs")):
-        ffmpeg(src, dst, args)
+        ffmpeg(src, dst, _into_yuv(args, info, dst_fmt) if rgb else args)
         return
-    info = probe(src)
-    # what's laid over goes into the video's YUV as players will read it (the frames themselves don't change)
-    overlay_matrix = info.get("matrix", "")
+    # what's laid over goes into the video's YUV as players will read it (the frames themselves don't change); on
+    # RGB frames it goes in with them, and both into the video's YUV at the end
+    overlay_matrix = "" if rgb else info.get("matrix", "")
     before, cut = _cut(info, video=True)
     if option("reverse"):
         src, info = reversed_copy(src, info, before, cut, dst.parent)
@@ -881,9 +940,12 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
     filters, png, info = picture_effects(info, dst.parent, sized_later=bool(option("video_size")))
     # heard on the original, timed to the result, styled for the picture as the effects leave it
     subs = speech_subtitles(src, info, dst.parent, dst_fmt)
-    first = None
+    first, short = None, 0
     if option("target_size") and dst_fmt in SIZED_VIDEO:
-        args, first = _fit_video(args, info, length, dst)
+        args, first, short = _fit_video(args, info, length, dst)
+    if rgb:
+        args = _into_yuv(args, info, dst_fmt, short)
+        first = _into_yuv(first, info, dst_fmt, short) if first else None
     if option("loudness") and info.get("audio"):
         args = _with_audio_filters(args, _loudnorm(src, info, before, cut))
     args = with_effects(args, filters, png, overlay_matrix)
@@ -906,10 +968,11 @@ def to_gif(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
 def _animation(src: Path, dst: Path, args: list[str], webp: bool = False) -> None:
     """A video into an animated GIF or WebP, cut and with the effects asked for. Its colours are read as players
     show them (untagged HD as BT.709: matrix_filters). A WebP keeps the picture in YUV, which its readers take as
-    BT.601 whatever the video was, so a video read otherwise is put into BT.601 for it."""
+    BT.601 whatever the video was (FFmpeg hands libwebp a named BT.709 as it is), so every video is put into BT.601
+    for it."""
     info = probe(src)
     matrix = info.get("matrix", "")
-    if webp and matrix:
+    if webp:
         args = list(args)
         args[args.index("-vf") + 1] += ",scale=out_color_matrix=bt601:out_range=tv"
     if not (option("start") or option("end") or _effects_set()):
@@ -950,7 +1013,9 @@ def _without(args: list[str], *flags: str) -> list[str]:
 def join(srcs: list[Path], dst: Path, dst_fmt: str) -> float:
     """Join srcs end to end into dst (a sound or video format). Pictures are fitted into the first
     video's size (bars where the shape differs) at its frame rate; sound is made 48 kHz stereo.
-    Returns the length the result should have."""
+    Each video's colours are read as players read them (matrix_filters) and put into the YUV players will read
+    the result with at its size (yuv_matrix), which it names: an SD video joined to an HD one, or an RGB-coded one,
+    keeps its colours. Returns the length the result should have."""
     infos = [probe(s) for s in srcs]
     video = dst_fmt in VIDEO
     if video and not all("width" in i for i in infos):
@@ -958,10 +1023,12 @@ def join(srcs: list[Path], dst: Path, dst_fmt: str) -> float:
     first = next((i for i in infos if "width" in i), {})
     w, h = (first.get("width", 1280) + 1) // 2 * 2, (first.get("height", 720) + 1) // 2 * 2
     fps = float(option("fps") or first.get("fps") or 30.0)
+    into, named = yuv_matrix(*_output_size(w, h, dst_fmt)) if video else ("", "")
     pictures, sounds, silent = [], [], []  # silent: inputs of silence for the videos without sound
     for n, info in enumerate(infos):
-        pictures.append(f"[{n}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,"
-                        f"setsar=1,fps={fps:g},format=yuv420p[v{n}]")
+        read = "".join(f"{f}," for f in matrix_filters("" if info.get("rgb") else info.get("matrix", "")))
+        pictures.append(f"[{n}:v]{read}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,"
+                        f"setsar=1,fps={fps:g},scale=out_color_matrix={into}:out_range=tv,format=yuv420p[v{n}]")
         if info["audio"]:
             sounds.append(f"[{n}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{n}]")
         else:
@@ -981,6 +1048,7 @@ def join(srcs: list[Path], dst: Path, dst_fmt: str) -> float:
         graph = ";".join([*pictures, *sounds, "".join(f"[v{i}][a{i}]" for i in range(n))
                           + f"concat=n={n}:v=1:a=1{'[c]' if size else '[v]'}{out_a}"]) + scale + tail
         args = _without(video_args(dst_fmt), "-vf")  # a -vf can't follow a filter graph: it's in the graph
+        args = [*args, "-colorspace", named]
         maps = ["-map", "[v]", "-map", "[a]"]
     else:
         graph = ";".join([*sounds, "".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1{out_a}"]) + tail

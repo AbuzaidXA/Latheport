@@ -270,7 +270,7 @@ def _child_overlay(name: str, work: Path) -> dict:
 def child(side: str, kind: str, name: str, work: Path) -> None:
     import latheport
     src = Path(latheport.__file__).resolve().parents[1]
-    want = BEFORE_SRC if side == "before" else ROOT
+    want = Path(os.environ.get("M10COLOURS_BEFORE_SRC") or BEFORE_SRC) if side == "before" else ROOT
     if src != want.resolve():
         raise SystemExit(f"{side}: latheport came from the wrong tree")
     import reelport
@@ -286,8 +286,9 @@ def child(side: str, kind: str, name: str, work: Path) -> None:
 def run_side(side: str, kind: str, name: str, args, keep: Path) -> dict:
     work = keep / side / kind / Path(name).stem
     work.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, REELPORT_DLL=str(args.before_dll if side == "before" else AFTER_DLL))
-    src = str(args.before_src if side == "before" else ROOT)
+    env = dict(os.environ, REELPORT_DLL=str((args.before_dll if side == "before" else AFTER_DLL).resolve()),
+               M10COLOURS_BEFORE_SRC=str(args.before_src.resolve()))
+    src = str((args.before_src if side == "before" else ROOT).resolve())
     code = (f"import sys; sys.path.insert(0, {src!r}); sys.path.insert(1, {str(Path(__file__).parent)!r}); "
             f"import m10colours as m; m.child({side!r}, {kind!r}, {name!r}, __import__('pathlib').Path({str(work)!r}))")
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace",

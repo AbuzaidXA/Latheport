@@ -93,15 +93,16 @@ def clips(tmp_path_factory):
         "w576": (_make(d / "w576.mp4", "1024x576"), "bt601"),    # untagged SD
         "hd601": (_make(d / "hd601.mp4", "1280x720", "bt601"), "bt601"),  # named: kept at HD
         "sd709": (_make(d / "sd709.mp4", "640x360", "bt709"), "bt709"),   # named: kept at SD
+        "hd709": (_make(d / "hd709.mp4", "1280x720", "bt709"), "bt709"),  # named HD: its WebP was 27 dB off
     }
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("kind", ["w544", "w768", "w576", "hd601", "sd709"])
+@pytest.mark.parametrize("kind", ["w544", "w768", "w576", "hd601", "sd709", "hd709"])
 def test_pictures_made_from_video_have_the_colours_players_show(clips, tmp_path, kind):
-    """A video to PNG (through a GIF: 256 colours, compared by 8 x 8 pixel means) and to animated WebP (where a named
-    BT.709 isn't kept: see below) has the colours of FFmpeg's frame read with the rule's matrix. Controls: the other
-    matrix, and frame 30 later, both clearly further."""
+    """A video to PNG (through a GIF: 256 colours, compared by 8 x 8 pixel means) and to animated WebP has the colours
+    of FFmpeg's frame read with the rule's matrix (a named BT.709's WebP: test_into_video, against reelport's frame).
+    Controls: the other matrix, and frame 30 later, both clearly further."""
     path, rule = clips[kind]
     other = "bt601" if rule == "bt709" else "bt709"
     opts = {"video_size": "2160p"}  # nothing scaled
@@ -111,8 +112,8 @@ def test_pictures_made_from_video_have_the_colours_players_show(clips, tmp_path,
     match, ctl_other, ctl_later = _psnr(png, right, 8), _psnr(png, wrong, 8), _psnr(png, later, 8)
     # here (blocks): match 41 to 44 dB, the other matrix 24 to 25, frame 30 later about 18
     assert match > 35 and ctl_other < match - 8 and ctl_later < match - 8, (kind, match, ctl_other, ctl_later)
-    if kind == "sd709":
-        return  # a WebP's reader takes its YUV as BT.601: FFmpeg hands libwebp a named BT.709 as it is (not changed)
+    if kind.endswith("709"):
+        return  # FFmpeg's other reading of a named BT.709 is only 28 dB off its own: test_into_video checks these
     webp = _first(pipeline.convert(path, "webp", tmp_path / "webp", options=opts))
     n = _landed(webp, path)
     right, wrong, later = (_ffmpeg_frame(path, k, m) for k, m in ((n, rule), (n, other), (n + 30, rule)))
