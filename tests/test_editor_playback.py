@@ -42,9 +42,9 @@ def _ffmpeg(*args) -> None:
     subprocess.run([engines.find("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
 
-def _coded(path: Path, size=(640, 360), seconds=4) -> Path:
+def _coded(path: Path, size=(640, 360), seconds=4, keyint=30) -> Path:
     """A video whose frame number is in 16 black and white blocks along its top quarter (block k white: bit k),
-    30 fps, a keyframe every 30 frames, 2 B-frames; no colour matrix named."""
+    30 fps, a keyframe every `keyint` frames, 2 B-frames; no colour matrix named."""
     w, h = size
     col, band = w // 16, h // 4
     code = (f"[1]format=gray,geq=lum='255*bitand(floor(N/pow(2\\,floor(X/{col})))\\,1)'[code];"
@@ -52,7 +52,7 @@ def _coded(path: Path, size=(640, 360), seconds=4) -> Path:
     _ffmpeg("-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r={FPS}:d={seconds}", "-f", "lavfi",
             "-i", f"color=c=black:s={w}x{band}:r={FPS}:d={seconds}", "-filter_complex", code, "-map", "[v]",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-bf", "2",
-            "-x264-params", "keyint=30:min-keyint=30:scenecut=0", str(path))
+            "-x264-params", f"keyint={keyint}:min-keyint={keyint}:scenecut=0", str(path))
     return path
 
 

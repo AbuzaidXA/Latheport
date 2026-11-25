@@ -330,10 +330,13 @@ def _ffprobe() -> str | None:
 
 class ReelportPlayback(QObject):
     """One video, playing through reelport with no window of its own: frame(QImage, seconds) for each frame
-    handed over, state("playing", "paused", "ended", "error"...). Every call returns at once. reelport keeps only
-    the newest frame, scaled on the graphics card to the size set; the window's thread takes it when the frame
-    event fires (a QWinEventNotifier), copying it straight into a new QImage (the one copy on the processor)."""
+    handed over, preview(QImage, seconds) for a seek's keyframe shown while the seek decodes on to its own frame
+    (not the time asked for: it moves nothing), state("playing", "paused", "ended", "error"...). Every call returns
+    at once. reelport keeps only the newest frame, scaled on the graphics card to the size set, and once a seek is
+    asked hands over nothing drawn for an earlier one; the window's thread takes it when the frame event fires (a
+    QWinEventNotifier), copying it straight into a new QImage (the one copy on the processor)."""
     frame = Signal(object, float)
+    preview = Signal(object, float)
     state = Signal(str)
     _state = Signal(str)
     _ready = Signal()
@@ -384,7 +387,7 @@ class ReelportPlayback(QObject):
             if got is None:
                 return
             if got.copied:
-                self.frame.emit(image, got.pts)
+                (self.preview if got.preview else self.frame).emit(image, got.pts)
                 return
             self._size = (got.width, got.height)   # another size (the box changed): again at that size
 
@@ -446,12 +449,14 @@ class ReelportPlayback(QObject):
 # ---------------------------------------------------------------- the editor's Playback: either, and the way back
 
 class Playback(QObject):
-    """One video, playing: frame(QImage, seconds) for each shown, state("playing", "paused", "ended"...). Every
-    call returns at once. reelport plays it when it can (engine "reelport"), else puretech-player and FFmpeg
-    (engine "ffmpeg"); should reelport fail on the file after all, FFmpeg takes over where it was, at the size,
-    speed and play or pause it had, and the window sees only frames. start: where reelport opens it (its first
-    frame is from there; FFmpeg's player opens at 0 and is sought on first use, as before)."""
+    """One video, playing: frame(QImage, seconds) for each shown, preview(QImage, seconds) for a seek's keyframe on
+    its way to the frame asked for (reelport only), state("playing", "paused", "ended"...). Every call returns at
+    once. reelport plays it when it can (engine "reelport"), else puretech-player and FFmpeg (engine "ffmpeg");
+    should reelport fail on the file after all, FFmpeg takes over where it was, at the size, speed and play or pause
+    it had, and the window sees only frames. start: where reelport opens it (its first frame is from there; FFmpeg's
+    player opens at 0 and is sought on first use, as before)."""
     frame = Signal(object, float)
+    preview = Signal(object, float)
     state = Signal(str)
     _fall = Signal()
 
@@ -479,6 +484,8 @@ class Playback(QObject):
         self.engine, self.inner = engine, inner
         self.at_start = engine == "reelport"  # opened where start says (FFmpeg's opens at 0)
         inner.frame.connect(self._frame)
+        if engine == "reelport":
+            inner.preview.connect(self.preview)
         inner.state.connect(self._state)
 
     @property
@@ -519,6 +526,7 @@ class Playback(QObject):
             return
         old = self.inner
         old.frame.disconnect(self._frame)
+        old.preview.disconnect(self.preview)
         old.state.disconnect(self._state)
         old.close()
         self.fell_back = True

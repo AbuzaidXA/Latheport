@@ -206,6 +206,7 @@ class EditorWindow(Frameless, QWidget):
         self.playback: playback.Playback | None = None
         self.video: dict | None = None  # the video shown: its path, length and size
         self.video_time = 0.0
+        self.stage_time = 0.0  # where the picture on the stage is from
         self.strips: dict[Path, list] = {}  # each video's timeline pictures, once made
         self.strip_wait = None  # (path, length, size) of the pictures to make once the first frame is in
         self.synced = False  # the player is at video_time (it starts at 0 until it's needed)
@@ -939,6 +940,7 @@ class EditorWindow(Frameless, QWidget):
         duration = float(info.get("duration") or 0)
         self.video = {"path": path, "duration": duration, "size": (frame.width, frame.height), "engine": info["engine"]}
         self.video_time = min(1.0, duration / 2)  # where the stage's first picture is from
+        self.stage_time = self.video_time
         self.timeline.set_video(duration)
         self.timeline.set_position(self.video_time)
         self.strip_wait = None
@@ -953,6 +955,7 @@ class EditorWindow(Frameless, QWidget):
         if self.playback is not None:
             self.synced = self.playback.at_start  # reelport opens where the stage is: its first frame is that one
             self.playback.frame.connect(self._live_frame)
+            self.playback.preview.connect(self._preview_frame)
             self.playback.state.connect(self._play_state)
             self._size_playback()
         if self.playback is None or self.playback.engine != "reelport":
@@ -1059,7 +1062,7 @@ class EditorWindow(Frameless, QWidget):
             return
         if self.strip_wait is not None:
             self._start_strip()
-        self.video_time = seconds
+        self.video_time = self.stage_time = seconds
         self.timeline.set_position(seconds)
         self._show_time()
         self.stage.set_live(self._live_look(image))
@@ -1072,6 +1075,16 @@ class EditorWindow(Frameless, QWidget):
                 self.still_timer.start()
         else:
             self.still_timer.start()
+
+    def _preview_frame(self, image, seconds: float) -> None:
+        """A seek's keyframe, shown while the player decodes on to the frame asked for: on the stage only when it is
+        nearer that time than the picture there (a drag across a long run of frames between keyframes would show
+        an earlier picture; on opening, FFmpeg's still of the start is up already), and the time, the playhead and
+        FFmpeg's still stay where they were put."""
+        if self.video is None or abs(seconds - self.video_time) >= abs(self.stage_time - self.video_time):
+            return
+        self.stage_time = seconds
+        self.stage.set_live(self._live_look(image))
 
     def _live_look(self, image):
         """A playing frame as quick to change as it has to be: turned or mirrored, the hidden parts roughly
@@ -1123,6 +1136,7 @@ class EditorWindow(Frameless, QWidget):
     def _still_done(self, token: int, seconds: float, picture) -> None:
         if token != self.still_token or picture is None or self.video is None:
             return
+        self.stage_time = seconds
         self.stage.set_picture(framing.qimage(picture), self.edit().turned(self.video["size"]))
         if self.stage.edit.lock:
             self.stage._fit_lock()

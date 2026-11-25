@@ -1303,6 +1303,73 @@ def test_editor_plays_a_video_and_shows_ffmpegs_own_still_when_paused(window, tm
 
 
 @needs("ffmpeg")
+def test_editor_time_stays_where_it_is_put_until_that_frame_comes(window, tmp_path, app):
+    """A video with one keyframe in 8 s (as phones write them). Opened, it shows FFmpeg's still of 1.0 s and then
+    the player's frame of 1.0 s, never the keyframe at 0 the player decodes from. Dragged from 1 s to 7 s (a mouse
+    move every 16 ms), the time, the playhead and the time text stay where the hand puts them (the keyframes the
+    player hands over on the way move nothing, and no picture on the stage goes back to 0), and it ends on the
+    frame of 7 s."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    from latheport.editor.timeline import clock
+
+    from .test_editor_playback import _coded, _number
+    if playback._reelport() is None:
+        pytest.skip("reelport (frames for the host) not here")
+    clip = _coded(tmp_path / "long.mp4", seconds=8, keyint=240)
+    e = _editor(window, [clip], "mp4")
+    assert e.playback is not None and e.playback.engine == "reelport"
+    tl = e.timeline
+    tl.resize(900, tl.height())
+    heads, shown, previews = [], [], []
+    set_position, set_live = tl.set_position, e.stage.set_live
+    tl.set_position = lambda s: (heads.append(s), set_position(s))[1]
+    e.stage.set_live = lambda img: (shown.append(_number(img)), set_live(img))[1]
+    if hasattr(e.playback, "preview"):
+        e.playback.preview.connect(lambda img, t: previews.append(t))
+    # opening at 1.0: only the frame of 1.0 comes (FFmpeg's still of it is up already)
+    assert _pump(app, lambda: shown, 10)
+    _pump(app, lambda: False, 0.5)
+    assert all(abs(h - 1.0) < 1 / 60 for h in heads) and shown == [30], (heads, shown)
+    assert abs(e.video_time - 1.0) < 1 / 60
+    y = 8 + 22
+    heads.clear(), shown.clear()
+    samples, targets = [], []
+    tl.seek.connect(targets.append)
+
+    def mouse(kind, t, buttons):
+        x = tl.x_of(t)
+        QApplication.sendEvent(tl, QMouseEvent(kind, QPointF(x, y), tl.mapToGlobal(QPointF(x, y)), Qt.LeftButton,
+                                               buttons, Qt.NoModifier))
+
+    mouse(QEvent.MouseButtonPress, 1.0, Qt.LeftButton)
+    for i in range(1, 31):
+        end = time.monotonic() + 0.016
+        while time.monotonic() < end:
+            app.processEvents()
+            samples.append((targets[-1], tl.position, e.video_time, e.time_label.text()))
+            time.sleep(0.002)
+        mouse(QEvent.MouseMove, 1.0 + 6.0 * i / 30, Qt.LeftButton)
+    mouse(QEvent.MouseButtonRelease, 7.0, Qt.NoButton)
+    last = targets[-1]
+    t0 = time.monotonic()
+    assert _pump(app, lambda: shown and shown[-1] == round(last * 30), 15), (last, shown[-5:])
+    landed_ms = (time.monotonic() - t0) * 1000
+    _pump(app, lambda: False, 0.3)
+    samples.append((last, tl.position, e.video_time, e.time_label.text()))
+    half = 1 / 60 + 1e-3
+    off = [s for s in samples if abs(s[1] - s[0]) > half or abs(s[2] - s[0]) > half or not s[3].startswith(clock(s[2]))]
+    assert not off, off[:5]
+    # frames the player finished on the way (each the frame of where the hand was then) may move it; nothing earlier
+    assert min(heads) > 1.0 - half and min(shown) >= 30 and shown[-1] == round(last * 30), (heads, shown, landed_ms)
+    # the control: the player did hand over keyframes on the way (the frame at 0 among them), which the editor kept
+    # out of the time, the playhead and the stage
+    assert previews and min(previews) < 0.5, previews
+    e.close()
+
+
+@needs("ffmpeg")
 def test_editor_trims_steps_and_paces_each_video_on_its_own(window, tmp_path, app):
     from PySide6.QtCore import QEvent, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
