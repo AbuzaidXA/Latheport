@@ -134,13 +134,28 @@ def yuv_matrix(width: int, height: int) -> tuple[str, str]:
     return ("bt709", "bt709") if hd_colours(width, height) else ("bt601", "smpte170m")
 
 
+NAMED = {"bt709": "bt709", "bt470bg": "bt601", "smpte170m": "bt601"}  # ffprobe's color_space: the matrix
+
+
+def own_matrix(width, height, color_space, rgb: bool = False) -> str:
+    """The matrix a video stream's YUV was made with, "bt709" or "bt601": the one it names, or for one that names
+    none the one players read it with at its size as stored (hd_colours). "" for RGB pictures, or another matrix
+    named (BT.2020 and the rest: left as they are)."""
+    if rgb:
+        return ""
+    if str(color_space or "") not in UNNAMED:
+        return NAMED.get(str(color_space), "")
+    return "bt709" if hd_colours(int(width or 0), int(height or 0)) else "bt601"
+
+
 RGB_PIXELS = re.compile(r"rgb|bgr|gbr|pal8|bayer")  # ffprobe's pix_fmt of pictures stored as RGB (or a palette)
 
 
 def probe(src: Path) -> dict:
     """duration (s), width, height, fps, audio (bool) and rate (Hz) of a sound or video file, and for a video the
     matrix FFmpeg must be told to read its colours with ("matrix": guessed_matrix) and whether its pictures are
-    stored as RGB ("rgb": a GIF, PNG in MOV, raw BGR in AVI...)."""
+    stored as RGB ("rgb": a GIF, PNG in MOV, raw BGR in AVI...), and "colours": the matrix its YUV was made with
+    ("own": own_matrix), whether it names one, and whether its size as stored is HD ("hd": hd_colours)."""
     from ..assurance import _ffprobe
     exe = _ffprobe()
     if not exe:
@@ -163,6 +178,10 @@ def probe(src: Path) -> dict:
             facts["width"], facts["height"] = int(st["width"]), int(st["height"])
             facts["matrix"] = guessed_matrix(st["width"], st["height"], st.get("color_space"))  # the size as stored
             facts["rgb"] = bool(RGB_PIXELS.search(str(st.get("pix_fmt") or "")))
+            # the colours as stored: what _keep_matrix needs when the size crosses the HD/SD line
+            facts["colours"] = {"own": own_matrix(st["width"], st["height"], st.get("color_space"), facts["rgb"]),
+                                "named": str(st.get("color_space") or "") not in UNNAMED,
+                                "hd": hd_colours(int(st["width"]), int(st["height"]))}
             turned = next((sd.get("rotation") for sd in st.get("side_data_list") or [] if "rotation" in sd), 0)
             if round(float(turned or 0)) % 180 == 90:  # a phone's upright video: FFmpeg turns the frames
                 facts["width"], facts["height"] = facts["height"], facts["width"]
@@ -391,6 +410,39 @@ def _into_yuv(args: list[str], info: dict, fmt: str, short: int = 0) -> list[str
     return [*args, "-colorspace", name]
 
 
+NAMELESS = {"avi", "wmv", "asf", "ogv"}  # their video can't carry a matrix's name (players go by the size)
+
+
+def _keep_matrix(args: list[str], colours: dict, info: dict, fmt: str, short: int = 0) -> list[str]:
+    """args for YUV video whose size crosses the HD/SD line (hd_colours): an HD video made SD by Video size, a fit
+    or a crop, an SD one turned on its side. colours: the source's (probe's "colours", {} for RGB pictures).
+    A video that names no matrix is named with the one its YUV was made with, last in the chain, where fmt holds a
+    name (the pixels as they are), and put into the one players read the new size with where it doesn't (AVI, WMV,
+    ASF, OGV). A video that names one keeps the name where fmt holds it, and where it doesn't is put into the one
+    players will read it with, when that's another. Anything that doesn't cross the line is left as it is.
+    info: the picture's size after the effects; short: as _output_size."""
+    own = colours.get("own", "")
+    if not own:
+        return args
+    out = _output_size(info["width"], info["height"], fmt, short)
+    if hd_colours(*out) == colours["hd"]:  # on the same side of the line: as before
+        return args
+    if colours["named"] and (fmt not in NAMELESS or hd_colours(*out) == (own == "bt709")):
+        return args  # the name goes with it, or players' guess at the new size is the matrix it names
+    name = "bt709" if own == "bt709" else "smpte170m"
+    if fmt in NAMELESS:
+        tail, extra = (f"setparams=colorspace={name},scale=out_color_matrix={yuv_matrix(*out)[0]}:out_range=tv,"
+                       "format=yuv420p"), []
+    else:  # setparams first: -colorspace alone makes FFmpeg convert YUV that names nothing as if it were BT.601
+        tail, extra = f"setparams=colorspace={name}", ["-colorspace", name]
+    args = list(args)
+    if "-vf" in args:
+        args[args.index("-vf") + 1] += f",{tail}"
+    else:
+        args = ["-vf", tail, *args]
+    return [*args, *extra]
+
+
 def _picture_filters() -> list[str]:
     fps, size = option("fps"), option("video_size")
     return ([f"fps={int(fps)}"] if fps else []) + ([_short_side(int(str(size).rstrip("p")))] if size else [])
@@ -454,6 +506,7 @@ PICTURE_EFFECTS = ("rotate", "straighten", "hides", "crop", "area", "adjust", "c
                    "watermark_at", "watermark_image", "watermark_opacity")
 TIME_EFFECTS = ("speed", "pitch", "reverse")
 REVERSE_MOST = 600  # seconds: backwards takes the whole thing apart, a piece at a time
+REVERSE_PIECE = 4e8  # bytes of frames a piece holds at most (and at most 10 s, at least 15 frames)
 SHAPES = {"square": (1, 1), "4:5": (4, 5), "16:9": (16, 9), "9:16": (9, 16)}
 
 
@@ -704,10 +757,13 @@ def reversed_copy(src: Path, info: dict, before: list[str], cut: list[str], work
         ffmpeg(src, out, ["-vn", *sound], ["-ss", f"{start:.3f}", "-t", f"{length:.3f}"])
         return out, probe(out)
     fps = info.get("fps", 30.0)
-    # ~400 MB of frames a piece, at most 10 s; each piece an exact number of frames (and as much sound),
-    # so the pieces meet without a frame twice or a gap
-    each = max(15, min(int(10 * fps), int(4e8 / (info["width"] * info["height"] * 1.5))))
+    # REVERSE_PIECE (~400 MB) of frames a piece, at most 10 s; each piece an exact number of frames (and as much
+    # sound), so the pieces meet without a frame twice or a gap
+    each = max(15, min(int(10 * fps), int(REVERSE_PIECE / (info["width"] * info["height"] * 1.5))))
     total = max(1, round(length * fps))
+    # half a millisecond early, as _cut: Start at is kept to the millisecond, and a frame whose time rounds up to it
+    # would be dropped (each piece, and so the whole, a frame late)
+    start = max(0.0, start - SEEK_SLACK) if start else 0.0
     pieces = []
     for first in range(0, total, each):
         count = min(each, total - first)
@@ -751,10 +807,11 @@ def effect_notes(opts: dict, video: bool, sound: bool = True) -> list:
 TRACKS = loss("Only one sound track is kept", "tracks", affects=("audio_tracks",))
 
 
-def _rate_it_takes(args: list[str], src: Path) -> list[str]:
-    """Sound finer than the encoder takes, brought down to what it does (DSD leaves FFmpeg at 352.8 kHz)."""
+def _rate_it_takes(args: list[str], src: Path, info: dict | None = None) -> list[str]:
+    """Sound finer than the encoder takes, brought down to what it does (DSD leaves FFmpeg at 352.8 kHz). info:
+    src's probe, when it's already been asked."""
     top = TOP_RATE.get(args[args.index("-c:a") + 1]) if "-c:a" in args else None
-    if not top or probe(src)["rate"] <= top:
+    if not top or (info or probe(src))["rate"] <= top:
         return args
     note(f"Sound brought down to {top / 1000:g} kHz, the finest this format holds")
     return [*args, "-ar", str(top)]
@@ -911,11 +968,13 @@ def _animation_settings(src: str, dst: str) -> tuple:
            notes=_video_notes, options=_gif_video_settings)
 def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
     args = video_args(dst_fmt)
-    if src_fmt != "gif":
-        args = _rate_it_takes(args, src)
     info = probe(src)
+    if src_fmt != "gif":
+        args = _rate_it_takes(args, src, info)
     # pictures (a GIF, and every picture format through one) and RGB-coded video go into YUV as players will read it
     rgb = src_fmt == "gif" or info.get("rgb", False)
+    # YUV whose size crosses the HD/SD line: named, or put into the matrix players read the new size with
+    colours = {} if rgb else info.get("colours", {})
     if src_fmt == "gif":
         if _effects_set():
             filters, png, info = picture_effects(info, dst.parent, sized_later=bool(option("video_size")))
@@ -927,7 +986,7 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
         return
     if not (option("start") or option("end") or option("loudness") or option("target_size") or _effects_set()
             or option("speech_subs")):
-        ffmpeg(src, dst, _into_yuv(args, info, dst_fmt) if rgb else args)
+        ffmpeg(src, dst, _into_yuv(args, info, dst_fmt) if rgb else _keep_matrix(args, colours, info, dst_fmt))
         return
     # what's laid over goes into the video's YUV as players will read it (the frames themselves don't change); on
     # RGB frames it goes in with them, and both into the video's YUV at the end
@@ -946,6 +1005,9 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
     if rgb:
         args = _into_yuv(args, info, dst_fmt, short)
         first = _into_yuv(first, info, dst_fmt, short) if first else None
+    else:
+        args = _keep_matrix(args, colours, info, dst_fmt, short)
+        first = _keep_matrix(first, colours, info, dst_fmt, short) if first else None
     if option("loudness") and info.get("audio"):
         args = _with_audio_filters(args, _loudnorm(src, info, before, cut))
     args = with_effects(args, filters, png, overlay_matrix)

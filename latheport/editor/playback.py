@@ -567,6 +567,14 @@ class Playback(QObject):
 
 # ---------------------------------------------------------------- stills, saved frames, the timeline's pictures
 
+def _seek(seconds: float) -> str:
+    """FFmpeg's -ss for the frame shown at seconds (its own time, as the player hands it over): half a millisecond
+    early, as a conversion's cut (media.SEEK_SLACK). FFmpeg drops every frame before the time it's given, so a time
+    rounded up past the frame's took the next one (frame 47 of a 30 fps video is at 1.56667 s: "1.567" gave 48)."""
+    from ..converters import media
+    return f"{max(0.0, seconds - media.SEEK_SLACK):.6f}"
+
+
 def still(path: Path, seconds: float, look: dict, size: tuple[int, int], matrix: str = ""):
     """The frame at seconds with the look (turned, straightened, hidden, adjusted, recoloured) made by FFmpeg
     with the conversion's own filters, no bigger than STILL_LONGEST: a Pillow picture. size: the frame's own
@@ -579,7 +587,7 @@ def still(path: Path, seconds: float, look: dict, size: tuple[int, int], matrix:
     sw, sh = max(2, round(w * scale) // 2 * 2), max(2, round(h * scale) // 2 * 2)
     graph = media._graph(colour_filters(matrix) + filters, "", f"scale={sw}:{sh}" if (sw, sh) != (w, h) else "")
     raw = subprocess.run([engines.require("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
-                          "-protocol_whitelist", "file", "-ss", f"{max(0.0, seconds):.3f}", "-i", str(path),
+                          "-protocol_whitelist", "file", "-ss", _seek(seconds), "-i", str(path),
                           "-frames:v", "1", "-vf", graph, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                          capture_output=True, check=True, timeout=60, creationflags=engines.NO_WINDOW,
                          stdin=subprocess.DEVNULL).stdout
@@ -648,7 +656,7 @@ def save_frame(path: Path, seconds: float, settings: dict, matrix: str = "") -> 
         filters = colour_filters(matrix) + filters
         graph = ["-vf", media._graph(filters, png, "")] if filters or png else []
         subprocess.run([engines.require("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
-                        "-protocol_whitelist", "file", "-ss", f"{max(0.0, seconds):.3f}", "-i", str(path),
+                        "-protocol_whitelist", "file", "-ss", _seek(seconds), "-i", str(path),
                         "-frames:v", "1", *graph, "-update", "1", str(out)],
                        capture_output=True, check=True, timeout=120, creationflags=engines.NO_WINDOW,
                        stdin=subprocess.DEVNULL)
