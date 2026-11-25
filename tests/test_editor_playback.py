@@ -89,9 +89,9 @@ def _settle(app, seconds: float) -> None:
 
 class Watch:
     """A Playback and every frame it hands over: (number or -1, seconds, QImage)."""
-    def __init__(self, app, path: Path, engine: str | None = None, coded: bool = True, size=None):
+    def __init__(self, app, path: Path, engine: str | None = None, coded: bool = True, size=None, start: float = 0.0):
         self.app = app
-        self.pb = playback.Playback(path, engine=engine)
+        self.pb = playback.Playback(path, engine=engine, start=start)
         self.frames: list = []
         self.coded = coded
         self.pb.frame.connect(lambda img, t: self.frames.append((_number(img) if self.coded else -1, t, img)))
@@ -390,3 +390,64 @@ def test_play_until_stops_on_that_frame_and_none_after(app, media):
         assert len(got) >= 20  # it played the frames between
     finally:
         w.close()
+
+
+# ---------------------------------------------------------------- times counted from the file's start (stage 10d)
+
+@pytest.fixture(scope="module")
+def offset_media(media, tmp_path_factory):
+    """The coded video three ways: as made (the control), its frames copied onto a clock that starts at 100 s,
+    and on that clock with 3 s of sound that starts first (its pictures 0.5 s after the sound; AAC's priming
+    puts the sound a further 21 ms first). first: where frame 0 shows, from the file's start (ffprobe's)."""
+    import json
+    d = tmp_path_factory.mktemp("offset")
+    shifted, late = d / "coded-100.mp4", d / "coded-late.mp4"
+    _ffmpeg("-i", str(media["coded"]), "-c", "copy", "-output_ts_offset", "100", str(shifted))
+    _ffmpeg("-f", "lavfi", "-i", "sine=f=440:r=48000:d=3", "-itsoffset", "0.5", "-i", str(media["coded"]), "-map", "1:v",
+            "-map", "0:a", "-c:v", "copy", "-c:a", "aac", "-output_ts_offset", "100", str(late))
+    out = {}
+    for name, path in (("control", media["coded"]), ("shifted", shifted), ("late", late)):
+        j = json.loads(subprocess.run([playback._ffprobe(), "-v", "error", "-show_entries",
+                                       "format=start_time:stream=codec_type,start_time", "-of", "json", str(path)],
+                                      capture_output=True, text=True, check=True).stdout)
+        video = float(next(s["start_time"] for s in j["streams"] if s["codec_type"] == "video"))
+        out[name] = (path, round(video - float(j["format"]["start_time"]), 4))
+    assert [out[k][1] for k in ("control", "shifted")] == [0.0, 0.0] and abs(out["late"][1] - 0.5213) < 0.002, out
+    return out
+
+
+@needs("ffmpeg")
+@needs_reelport
+@pytest.mark.parametrize("which", ["control", "shifted", "late"])
+def test_times_count_from_the_files_start(app, offset_media, which, tmp_path):
+    """Opening at a time, seeks, steps and a saved frame land on the same frames on a file whose own clock starts
+    at 100 s as on the control, and on one whose pictures start after its sound, as far after as ffprobe puts
+    them (where FFmpeg's -ss, which makes saved frames, stills and conversions, counts from)."""
+    import shutil
+
+    from PySide6.QtGui import QImage
+    src, first = offset_media[which]
+    path = tmp_path / src.name
+    shutil.copy(src, path)
+    assert playback.probe(path)["duration"] == pytest.approx(first + 4.0, abs=1.5 / FPS)
+    w = Watch(app, path, size=(320, 180), start=first + 45 / FPS)
+    try:
+        assert w.pb.engine == "reelport"
+        assert (w.frames[-1][0], round(w.frames[-1][1] - first, 3)) == (45, round(45 / FPS, 3))  # opened at the time
+        for n in (75, 12, 101):
+            k = len(w.frames)
+            w.pb.seek(first + n / FPS)
+            got = w.after(k, n)
+            assert got and got[-1][0] == n and got[-1][1] == pytest.approx(first + n / FPS, abs=1e-3), (n, got[-1][:2])
+        for d, want in ((1, 102), (1, 103), (-1, 102)):
+            k = len(w.frames)
+            w.pb.step(d)
+            got = w.after(k, want)
+            assert [f[0] for f in got] == [want], (d, [f[:2] for f in got])
+        shown, at = w.frames[-1][0], w.frames[-1][1]
+    finally:
+        w.close()
+    saved = QImage(str(playback.save_frame(path, at, {}, playback.player_matrix(path, "reelport"))))
+    assert _number(saved) == shown == 102
+    if first:  # the control for counting from the first picture: its frame 0 isn't at 0 here
+        assert _number(QImage(str(playback.save_frame(path, 102 / FPS, {}, "")))) != 102

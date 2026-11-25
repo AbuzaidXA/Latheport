@@ -248,6 +248,34 @@ def test_play_pause_seek_volume_mute_and_full_screen(app, samples, settings):
 
 @needs_reelport
 @needs("ffmpeg")
+@pytest.mark.parametrize("offset", [None, "100"])
+def test_a_file_whose_clock_starts_late_shows_its_times_from_0(app, tmp_path, settings, offset):
+    """A file whose own clock starts at 100 s (FFmpeg's -output_ts_offset) shows the same length, position, time
+    and seek bar as the control made without it: times count from the file's start."""
+    from latheport import engines
+    path = tmp_path / "clock.mp4"
+    subprocess.run([engines.find("ffmpeg"), "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                    "-i", "testsrc2=size=320x180:rate=30:d=4", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=4",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac",
+                    *(["-output_ts_offset", offset] if offset else []), str(path)], check=True)
+    p, session = open_player(app, path, settings)
+    try:
+        assert pump(app, lambda: p.state == rp.State.PLAYING), p.state
+        assert p.duration == pytest.approx(4.0, abs=0.05)
+        p.toggle()
+        assert pump(app, lambda: p.state == rp.State.PAUSED)
+        bar = p.bar.seekbar
+        assert bar.duration == pytest.approx(p.duration)
+        QTest.mouseClick(bar, Qt.LeftButton, pos=QPoint(bar.width() // 2, 11))  # halfway along
+        assert pump(app, lambda: abs(session.position - 2.0) < 0.15), session.position
+        assert pump(app, lambda: p.bar.time_text == "0:02 / 0:04"), p.bar.time_text
+        assert pump(app, lambda: abs(bar.position - 2.0) < 0.15), bar.position
+    finally:
+        close_player(app, p, session)
+
+
+@needs_reelport
+@needs("ffmpeg")
 def test_keys_pressed_in_reelports_window_reach_the_controls(app, samples, settings):
     """The whole way: a key the window gets, reelport's INPUT event, the event thread, Qt's thread, the
     player. The control: a window opened without host input sends nothing, and the player never hears it."""
