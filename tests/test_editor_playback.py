@@ -129,6 +129,9 @@ def media(tmp_path_factory):
         # the matrix named (BT.601 at 720 lines): it keeps it
         "hd601": _clip(d / "hd601.mp4", "1280x720", "-c:v", "libx264", "-preset", "veryfast", "-colorspace", "bt470bg",
                        "-color_primaries", "bt470bg", "-color_trc", "smpte170m"),
+        # HD by its width alone (BT.709; reelport's renderer once said BT.601 under 720 lines), and SD at 576 lines
+        "w544": _clip(d / "w544.mp4", "1280x544", "-c:v", "libx264", "-preset", "veryfast"),
+        "w576": _clip(d / "w576.mp4", "1024x576", "-c:v", "libx264", "-preset", "veryfast"),
     }
 
 
@@ -214,11 +217,11 @@ def _rgb(img):
 
 @needs("ffmpeg")
 @needs_reelport
-@pytest.mark.parametrize("kind", ["hd", "sd", "hd601"])
+@pytest.mark.parametrize("kind", ["hd", "sd", "hd601", "w544", "w576"])
 def test_a_paused_still_has_the_playing_frames_colours(app, media, kind):
     import numpy as np
     path = media[kind]
-    size = (1280, 720) if kind != "sd" else (640, 360)
+    size = {"sd": (640, 360), "w544": (1280, 544), "w576": (1024, 576)}.get(kind, (1280, 720))
     t = 45 / FPS
     w = Watch(app, path, coded=False, size=size)
     try:
@@ -232,7 +235,7 @@ def test_a_paused_still_has_the_playing_frames_colours(app, media, kind):
         w.close()
     assert w.pb.engine == "reelport"
     matrix = playback.player_matrix(path, "reelport")
-    assert matrix == {"hd": "bt709", "sd": "", "hd601": ""}[kind]  # only untagged HD needs telling
+    assert matrix == {"hd": "bt709", "sd": "", "hd601": "", "w544": "bt709", "w576": ""}[kind]  # only untagged HD
     still = np.asarray(playback.still(path, t, {}, size, matrix))
     later = np.asarray(playback.still(path, t + 30 / FPS, {}, size, matrix))
     other = np.asarray(playback.still(path, t, {}, size, "" if matrix else "bt709"))  # the other matrix
@@ -252,7 +255,9 @@ def test_a_paused_still_has_the_playing_frames_colours(app, media, kind):
 @needs("ffmpeg")
 def test_ffmpegs_matrix_is_named_only_for_untagged_hd(media):
     assert playback.ffmpeg_matrix(media["hd"]) == "bt709"
-    assert playback.ffmpeg_matrix(media["sd"]) == ""        # under 720 lines: FFmpeg's BT.601 is right
+    assert playback.ffmpeg_matrix(media["w544"]) == "bt709"  # 1280 wide: HD, though under 720 lines
+    assert playback.ffmpeg_matrix(media["sd"]) == ""        # SD: FFmpeg's BT.601 is right
+    assert playback.ffmpeg_matrix(media["w576"]) == ""      # under 1280 wide and 576 lines: SD
     assert playback.ffmpeg_matrix(media["hd601"]) == ""     # named: FFmpeg reads the name
     assert playback.player_matrix(media["hd"], "ffmpeg") == ""  # FFmpeg plays it: FFmpeg's colours throughout
     assert playback.colour_filters("bt709") == ["setparams=colorspace=bt709"] and playback.colour_filters("") == []

@@ -101,8 +101,35 @@ def ffmpeg(src: Path | list[Path], dst: Path | str, args: list[str], before: lis
         raise
 
 
+# ---- colours: the matrix a video's picture is read with
+
+UNNAMED = {"", "unknown", "unspecified", "reserved"}  # ffprobe's color_space for a video that names no matrix
+
+
+def hd_colours(width: int, height: int) -> bool:
+    """Whether a video of this size (as stored, before any turn) that names no colour matrix has HD colours
+    (BT.709) rather than SD ones (BT.601): 1280 or more wide, or more than 576 lines. reelport's rule, and what
+    players and browsers do; FFmpeg alone reads every such video as BT.601."""
+    return width >= 1280 or height > 576
+
+
+def guessed_matrix(width, height, color_space) -> str:
+    """"bt709" when FFmpeg must be told how to read a video stream's colours (ffprobe's width, height and
+    color_space): it names no matrix and has HD colours (hd_colours). "" when FFmpeg's own reading is right: a
+    matrix named (FFmpeg reads the name), or SD (FFmpeg's BT.601)."""
+    named = str(color_space or "") not in UNNAMED
+    return "" if named or not hd_colours(int(width or 0), int(height or 0)) else "bt709"
+
+
+def matrix_filters(matrix: str) -> list[str]:
+    """The filter that makes FFmpeg read the picture with `matrix`, first in the chain (every conversion to RGB
+    after it uses it; the pixels themselves don't change), or none."""
+    return [f"setparams=colorspace={matrix}"] if matrix else []
+
+
 def probe(src: Path) -> dict:
-    """duration (s), width, height, fps, audio (bool) and rate (Hz) of a sound or video file."""
+    """duration (s), width, height, fps, audio (bool) and rate (Hz) of a sound or video file, and for a video the
+    matrix FFmpeg must be told to read its colours with ("matrix": guessed_matrix)."""
     from ..assurance import _ffprobe
     exe = _ffprobe()
     if not exe:
@@ -110,7 +137,7 @@ def probe(src: Path) -> dict:
         raise ConversionError("FFmpeg's ffprobe is missing: reinstall FFmpeg")
     out = subprocess.run([exe, "-v", "error", "-protocol_whitelist", "file", "-show_entries",
                           ("format=duration:stream=codec_type,width,height,avg_frame_rate,sample_rate,disposition"
-                           ":stream_side_data=rotation"),
+                           ",color_space:stream_side_data=rotation"),
                           "-of", "json", str(src)], capture_output=True, text=True, encoding="utf-8", errors="replace",
                          check=False, timeout=60, creationflags=engines.NO_WINDOW, stdin=subprocess.DEVNULL)
     info = json.loads(out.stdout or "{}")
@@ -123,6 +150,7 @@ def probe(src: Path) -> dict:
     for st in streams:
         if st.get("codec_type") == "video" and st.get("width") and "width" not in facts:
             facts["width"], facts["height"] = int(st["width"]), int(st["height"])
+            facts["matrix"] = guessed_matrix(st["width"], st["height"], st.get("color_space"))  # the size as stored
             turned = next((sd.get("rotation") for sd in st.get("side_data_list") or [] if "rotation" in sd), 0)
             if round(float(turned or 0)) % 180 == 90:  # a phone's upright video: FFmpeg turns the frames
                 facts["width"], facts["height"] = facts["height"], facts["width"]
@@ -512,9 +540,12 @@ def _filter_path(path: str) -> str:
     return "".join("\\" + c if c in "\\'[],;" else c for c in value)
 
 
-def _graph(filters: list, png: str, rest: str) -> str:
+def _graph(filters: list, png: str, rest: str, overlay_matrix: str = "") -> str:
     """One filter graph for -vf: the filters in order (a part to blur or pixelate is split off, changed
-    and laid back where it was), the PNG laid over after them, then rest (sizes, a GIF's colours...)."""
+    and laid back where it was), the PNG laid over after them, then rest (sizes, a GIF's colours...).
+    overlay_matrix: the matrix the PNG is put into the video's YUV with, where the frames don't name the one
+    they're shown with (video out of untagged HD: guessed_matrix); FFmpeg would use BT.601. The PNG is then left
+    unnamed like the frames, so it's laid over as it is and the video's own pixels don't change."""
     parts, chain, at, n = [], [], "", 0
 
     def close(label: str) -> None:
@@ -534,14 +565,18 @@ def _graph(filters: list, png: str, rest: str) -> str:
         at = f"[hd{n}d]"
     if png:
         close("base")
-        return ";".join([f"movie={_filter_path(png)}[ov]", *parts, "[base][ov]overlay=0:0" + (f",{rest}" if rest else "")])
+        into = (f",scale=out_color_matrix={overlay_matrix}:out_range=tv,format=yuva420p,setparams=colorspace=unknown"
+                if overlay_matrix else "")
+        return ";".join([f"movie={_filter_path(png)}{into}[ov]", *parts,
+                         "[base][ov]overlay=0:0" + (f",{rest}" if rest else "")])
     tail = [*chain, *([rest] if rest else [])]
     return ";".join([*parts, f"{at}{','.join(tail) or 'null'}"])
 
 
-def with_effects(args: list[str], filters: list, png: str) -> list[str]:
+def with_effects(args: list[str], filters: list, png: str, overlay_matrix: str = "") -> list[str]:
     """args with the effect filters first in the picture's chain, the PNG laid over after them, and
-    the speed, so everything else (sizes, frame rates, a GIF's colours) works on the result."""
+    the speed, so everything else (sizes, frame rates, a GIF's colours) works on the result.
+    overlay_matrix: as _graph."""
     speed = _speed()
     if speed != 1:
         filters = [*filters, f"setpts=PTS/{speed:g}"]
@@ -549,7 +584,7 @@ def with_effects(args: list[str], filters: list, png: str) -> list[str]:
         return args
     args = list(args)
     rest = args[args.index("-vf") + 1] if "-vf" in args else ""
-    chain = _graph(filters, png, rest)
+    chain = _graph(filters, png, rest, overlay_matrix)
     if "-vf" in args:
         args[args.index("-vf") + 1] = chain
         return args
@@ -836,6 +871,8 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
         ffmpeg(src, dst, args)
         return
     info = probe(src)
+    # what's laid over goes into the video's YUV as players will read it (the frames themselves don't change)
+    overlay_matrix = info.get("matrix", "")
     before, cut = _cut(info, video=True)
     if option("reverse"):
         src, info = reversed_copy(src, info, before, cut, dst.parent)
@@ -849,11 +886,11 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
         args, first = _fit_video(args, info, length, dst)
     if option("loudness") and info.get("audio"):
         args = _with_audio_filters(args, _loudnorm(src, info, before, cut))
-    args = with_effects(args, filters, png)
+    args = with_effects(args, filters, png, overlay_matrix)
     if info.get("audio"):
         args = with_sound_effects(args, info.get("rate", 48000))
     if first:
-        ffmpeg(src, "-", [*cut, *with_effects(first, filters, png)], before)
+        ffmpeg(src, "-", [*cut, *with_effects(first, filters, png, overlay_matrix)], before)
     track = subs is not None and subs[0] == "track"
     ffmpeg([src, subs[1]] if track else src, dst, [*cut, *with_subtitles(args, subs, dst_fmt)], before)
 
@@ -866,19 +903,25 @@ def to_gif(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
     _animation(src, dst, _gif_args())
 
 
-def _animation(src: Path, dst: Path, args: list[str]) -> None:
-    """A video into an animated GIF or WebP, cut and with the effects asked for."""
-    if not (option("start") or option("end") or _effects_set()):
-        ffmpeg(src, dst, args)
-        return
+def _animation(src: Path, dst: Path, args: list[str], webp: bool = False) -> None:
+    """A video into an animated GIF or WebP, cut and with the effects asked for. Its colours are read as players
+    show them (untagged HD as BT.709: matrix_filters). A WebP keeps the picture in YUV, which its readers take as
+    BT.601 whatever the video was, so a video read otherwise is put into BT.601 for it."""
     info = probe(src)
+    matrix = info.get("matrix", "")
+    if webp and matrix:
+        args = list(args)
+        args[args.index("-vf") + 1] += ",scale=out_color_matrix=bt601:out_range=tv"
+    if not (option("start") or option("end") or _effects_set()):
+        ffmpeg(src, dst, _with_filters(args, matrix_filters(matrix)))
+        return
     before, cut = _cut(info, video=True)
     if option("reverse"):
         src, info = reversed_copy(src, info, before, cut, dst.parent)
         before, cut = [], []
     before, cut, _ = timed(info, before, cut)
     filters, png, info = picture_effects(info, dst.parent, sized_later=True)
-    ffmpeg(src, dst, [*cut, *with_effects(args, filters, png)], before)
+    ffmpeg(src, dst, [*cut, *with_effects(args, [*matrix_filters(matrix), *filters], png)], before)
 
 
 @converter(inputs=VIDEO_IN, outputs={"webp"}, engine="ffmpeg", terminal=True,  # animated: don't chain on
@@ -887,7 +930,7 @@ def _animation(src: Path, dst: Path, args: list[str]) -> None:
                                        f"{_size_words(o, WEBP_WIDTH)}, with no sound", weight=0,
                                        affects=("width", "height", "frames"))] + effect_notes(o, True, sound=False))
 def to_animated_webp(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
-    _animation(src, dst, _webp_args())
+    _animation(src, dst, _webp_args(), webp=True)
 
 
 # ---- joining several files into one (pipeline.join)

@@ -8,10 +8,12 @@ reelport can't read.
 Frames arrive on another thread. Only the newest one is kept: the window takes it when it gets to it, so a slow
 screen skips frames instead of falling behind.
 
-Colours: a video that names no colour matrix is shown with BT.709 when it has 720 lines or more and BT.601 below
-(reelport's rule, and what players and browsers show). FFmpeg's own guess for such a video is BT.601 at every
-size, so for a video reelport plays its stills are told BT.709 there, and a paused still matches the playing
-frame. A video that names its matrix keeps it everywhere. A video FFmpeg plays keeps FFmpeg's colours throughout.
+Colours: a video that names no colour matrix is shown with BT.709 when it's 1280 or more wide or has more than 576
+lines, and BT.601 below (media.hd_colours: reelport's rule, what players and browsers show, and what Latheport's
+conversions to pictures use). FFmpeg's own guess for such a video is BT.601 at every size, so for a video reelport
+plays its stills are told BT.709 there, and a paused still matches the playing frame. A video that names its matrix
+keeps it everywhere. A video FFmpeg plays keeps FFmpeg's colours throughout (puretech-player shows it with FFmpeg's
+guess, so its stills and saved frames do too, and match what plays).
 """
 
 from __future__ import annotations
@@ -31,8 +33,6 @@ ENGINE = None       # None: reelport when it plays the file, else FFmpeg; "ffmpe
 STILL_LONGEST = 2400  # pixels: as big as the stage's own pictures (frames.PREVIEW)
 THUMB_TALL = 48      # the timeline's pictures
 THUMBS = 24
-HD_LINES = 720      # a video that names no matrix: BT.709 from this many lines (as stored) up, BT.601 below
-UNNAMED = {"", "unknown", "unspecified", "reserved"}  # ffprobe's color_space for a video that names none
 
 
 def available() -> bool:
@@ -151,33 +151,34 @@ def engine_for(path: Path) -> str:
 
 
 def ffmpeg_matrix(path: Path) -> str:
-    """"bt709" when FFmpeg would turn this video's picture into RGB with another matrix than reelport shows it
-    with: it names none and has HD_LINES lines or more as stored (FFmpeg guesses BT.601 at every size). "" when
-    FFmpeg's own is right: a matrix named, or fewer lines. Asked of ffprobe once for the file as it is."""
+    """"bt709" when FFmpeg would turn this video's picture into RGB with another matrix than players and reelport
+    show it with: it names none and is HD (media.guessed_matrix: 1280 or more wide, or more than 576 lines, as
+    stored; FFmpeg guesses BT.601 at every size). "" when FFmpeg's own is right: a matrix named, or SD. Asked of
+    ffprobe once for the file as it is."""
     key = _key(path)
     if key in _matrices:
         return _matrices[key]
     from ..assurance import _ffprobe
+    from ..converters import media
     exe, found = _ffprobe(), ""
     if exe:
         out = subprocess.run([exe, "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
-                              "-show_entries", "stream=height,color_space", "-of", "json", str(path)],
+                              "-show_entries", "stream=width,height,color_space", "-of", "json", str(path)],
                              capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
                              timeout=60, creationflags=engines.NO_WINDOW, stdin=subprocess.DEVNULL)
         try:
             st = (json.loads(out.stdout or "{}").get("streams") or [{}])[0]
         except (json.JSONDecodeError, IndexError, AttributeError):
             st = {}
-        if str(st.get("color_space") or "") in UNNAMED and int(st.get("height") or 0) >= HD_LINES:
-            found = "bt709"
+        found = media.guessed_matrix(st.get("width"), st.get("height"), st.get("color_space"))
     _matrices[key] = found
     return found
 
 
 def colour_filters(matrix: str) -> list[str]:
-    """The filter that makes FFmpeg read the picture with `matrix` (first in the chain: every conversion to RGB
-    after it uses it), or none."""
-    return [f"setparams=colorspace={matrix}"] if matrix else []
+    """The filter that makes FFmpeg read the picture with `matrix` (media.matrix_filters), or none."""
+    from ..converters import media
+    return media.matrix_filters(matrix)
 
 
 def player_matrix(path: Path, engine: str) -> str:
