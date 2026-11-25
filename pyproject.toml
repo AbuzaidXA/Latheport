@@ -41,7 +41,7 @@ dependencies = [
     "bookport-native @ https://github.com/puretechteam/bookport/releases/download/v0.4.0/bookport_native-0.4.0-cp310-abi3-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'",
     "pixport @ git+https://github.com/puretechteam/pixport@v0.2.0",
     "pixport-native @ https://github.com/puretechteam/pixport/releases/download/v0.2.0/pixport_native-0.2.0-cp310-abi3-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'",
-    # plays videos in the editor (FFmpeg decoders, WASAPI sound); pure Python
+    # plays the videos reelport can't decode, in the editor (FFmpeg decoders, WASAPI sound); pure Python
     "puretech-player @ git+https://github.com/puretechteam/puretech-player@v0.1.3",
     # the notification-area icon, its menu and toasts (pure ctypes). The pin moves to puretech-tray's next tag at
     # release: 2.0 needs its balloon fallback for an app id no shortcut carries (until then, an editable install)

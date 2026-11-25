@@ -5,9 +5,14 @@ off the screen), back end against back end, taking turns launch by launch.
         [--skip session,strip,probe] [--seconds 15] [--out benchmarks/scorecard/results/m10-editor-baseline.json]
 
 Back ends (one Playback each, with the interface of latheport.editor.playback.Playback):
-  ffmpeg    today's path: latheport.editor.playback.Playback (puretech-player 0.1.3: FFmpeg processes, WASAPI)
-  reelport  reelport's frames out (rp_open with RP_HOST_FRAMES): ReelportPlayback below, the draft of 10b's
-Both play their sound to the default output at volume 0 (the sound clock runs as in the editor, nothing is heard).
+  ffmpeg    the path before 10b: latheport.editor.playback.FFmpegPlayback (puretech-player 0.1.3: FFmpeg
+            processes, WASAPI); also the editor's way back for a file reelport can't play
+  reelport  reelport's frames out (rp_open with RP_HOST_FRAMES): m10reelport.ReelportPlayback, 10a's draft
+  editor    the editor's own Playback since 10b (reelport when it plays the file, FFmpeg otherwise), with the
+            editor's start: playback.warm() where the editor window starts (only this back end), then for every
+            back end what the editor does before it opens the player (the stage's first picture, frames.load_frame)
+All play their sound to the default output at volume 0 or muted (the sound clock runs as in the editor, nothing is
+heard).
 
 Each launch is a child process (this script with --child) running one file through one back end; the parent
 measures the child's whole process tree (Python and any FFmpeg it starts) from outside:
@@ -22,7 +27,8 @@ measures the child's whole process tree (Python and any FFmpeg it starts) from o
             time), and the stop at `until` (the last frame's number must be until's, and none after it)
   strip     timeline_pictures (24 pictures 48 tall) for a 30 s and a 10 min file: time, count, and where each
             picture lands (its frame number read off it) against where it should
-  probe     media.probe: time and its answers against the corpus manifest / the generated files
+  probe     media.probe (ffmpeg), reelport.probe (reelport), playback.probe uncached (editor): time and its
+            answers against the corpus manifest / the generated files
 
 Controls (each must fail as it should, else the row it guards is "not tested"):
   * the frame reader reads FFmpeg's own frame N of the coded file as N, and the off-by-one reading N + 1 fails
@@ -95,13 +101,19 @@ def read_number(image, w: int | None = None, h: int | None = None) -> int:
 
 def ffmpeg_playback(path: Path):
     from latheport.editor import playback
-    pb = playback.Playback(path)
+    pb = playback.FFmpegPlayback(path)
     pb.player.set_volume(0.0)
     return pb
 
 
-BACKENDS = {"ffmpeg": ffmpeg_playback}
-VERSIONS = {"ffmpeg": "puretech-player 0.1.3 + FFmpeg"}
+def editor_playback(path: Path):
+    from latheport.editor import playback
+    playback.SOUND = False   # reelport muted (its sound clock runs), as the draft was measured
+    return playback.Playback(path)
+
+
+BACKENDS = {"ffmpeg": ffmpeg_playback, "editor": editor_playback}
+VERSIONS = {"ffmpeg": "puretech-player 0.1.3 + FFmpeg", "editor": "latheport.editor.playback.Playback (10b)"}
 
 
 def _reelport_backend():
@@ -128,6 +140,10 @@ def child(backend: str, path: Path, fps: float, coded: bool, seconds: float) -> 
 
     from latheport.editor.stage import Stage
 
+    t_start = time.perf_counter()
+    if backend == "editor":
+        from latheport.editor import playback
+        playback.warm()   # as EditorWindow does first, when one of its files is a video
     app = QApplication.instance() or QApplication([])
     out: dict = {"backend": backend, "file": path.name}
 
@@ -200,10 +216,16 @@ def child(backend: str, path: Path, fps: float, coded: bool, seconds: float) -> 
             return None, len(sink.frames) - k0
         return round((hit[0][0] - t0) * 1000, 1), hit[0][1]
 
+    # what the editor does before it opens the player: the stage's first picture (FFmpeg's still, and the
+    # facts); the editor's own warm-up began where its window did, before the window was made
+    from latheport.editor import frames as framing
+    framing.load_frame(path, path.suffix.lstrip(".").lower())
+    out["before_open_ms"] = round((time.perf_counter() - t_start) * 1000, 1)
     t0 = time.perf_counter()
     pb = BACKENDS[backend](path)
     pb.frame.connect(sink.got)
     pb.set_size(*BOX)
+    out["engine"] = getattr(pb, "engine", backend)
     if not pump(lambda: sink.frames):
         out["error"] = "no first frame"
         print(json.dumps(out), flush=True)
@@ -324,6 +346,9 @@ def played(got: list, fps: float, coded: bool, until: float, t_play: float, seco
 
 
 def backend_stats(pb) -> dict:
+    own = getattr(pb, "stats", None)
+    if callable(own):
+        return dict(own())
     p = getattr(pb, "player", None)
     s = getattr(p, "stats", None)
     if callable(s):
@@ -406,7 +431,12 @@ def summarise(runs: list[dict]) -> dict:
     }
 
 
-def files(names: list[str]) -> list[tuple[Path, float, bool]]:
+def files(names: list[str], only: set[str] | None = None) -> list[tuple[Path, float, bool]]:
+    out = [f for f in _files(names) if not only or f[0].name in only]
+    return out
+
+
+def _files(names: list[str]) -> list[tuple[Path, float, bool]]:
     out = []
     if "coded30" in names:
         out.append((MEDIA / "coded30.mp4", 30.0, True))
@@ -420,9 +450,9 @@ def files(names: list[str]) -> list[tuple[Path, float, bool]]:
     return out
 
 
-def sessions(backends: list[str], names: list[str], rounds: int, seconds: float, psutil) -> dict:
+def sessions(backends: list[str], names: list[str], rounds: int, seconds: float, psutil, only=None) -> dict:
     res: dict = {}
-    for path, fps, coded in files(names):
+    for path, fps, coded in files(names, only):
         row: dict = {b: [] for b in backends}
         for i in range(rounds):
             order = backends if i % 2 == 0 else backends[::-1]
@@ -449,7 +479,12 @@ def strip_ffmpeg(path: Path, duration: float, size: tuple[int, int]) -> list:
     return playback.timeline_pictures(path, duration, size)
 
 
-STRIPS = {"ffmpeg": strip_ffmpeg}
+def strip_editor(path: Path, duration: float, size: tuple[int, int]) -> list:
+    from latheport.editor import playback
+    return playback.strip_pictures(path, duration, size)[0]
+
+
+STRIPS = {"ffmpeg": strip_ffmpeg, "editor": strip_editor}
 
 
 def probe_ffmpeg(path: Path) -> dict:
@@ -457,7 +492,13 @@ def probe_ffmpeg(path: Path) -> dict:
     return media.probe(path)
 
 
-PROBES = {"ffmpeg": probe_ffmpeg}
+def probe_editor(path: Path) -> dict:
+    from latheport.editor import playback
+    playback._probed.clear()   # as the editor's first open of the file: nothing kept yet
+    return playback.probe(path)
+
+
+PROBES = {"ffmpeg": probe_ffmpeg, "editor": probe_editor}
 
 
 def _reelport_tools():
@@ -609,6 +650,7 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--files", default="coded30,corpus")
     ap.add_argument("--skip", default="")
+    ap.add_argument("--only", default="", help="sessions: these files only (names, comma-separated)")
     ap.add_argument("--seconds", type=float, default=15.0)
     ap.add_argument("--out", type=Path, default=ROOT / "benchmarks" / "scorecard" / "results" / "m10-editor-baseline.json")
     args = ap.parse_args()
@@ -628,7 +670,7 @@ def main() -> None:
     wall = time.perf_counter()
     res = {"scorecard": "M10 editor video path", "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
            "machine": measure.machine(), "backends": {b: VERSIONS[b] for b in backends},
-           "settings": {"rounds": args.rounds, "files": args.files, "seconds": args.seconds, "box": list(BOX),
+           "settings": {"rounds": args.rounds, "files": args.files, "only": args.only, "seconds": args.seconds, "box": list(BOX),
                         "seeks_coded": list(CODED_SEEKS), "seeks_corpus_s": list(CORPUS_SEEKS), "steps": STEPS},
            "controls": controls(psutil)}
     measure.save(res, args.out)
@@ -639,7 +681,8 @@ def main() -> None:
         res["strip"] = strips(backends, max(3, args.rounds))
         measure.save(res, args.out)
     if "session" not in skip:
-        res["sessions"] = sessions(backends, [n for n in args.files.split(",") if n], args.rounds, args.seconds, psutil)
+        res["sessions"] = sessions(backends, [n for n in args.files.split(",") if n], args.rounds, args.seconds, psutil,
+                                   set(filter(None, args.only.split(","))) or None)
     res["wall_s"] = round(time.perf_counter() - wall)
     measure.save(res, args.out)
     print(f"done in {res['wall_s']} s -> {args.out}", flush=True)

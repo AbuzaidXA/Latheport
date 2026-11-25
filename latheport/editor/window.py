@@ -60,6 +60,7 @@ SWATCHES = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#bf5af2", "#
 STICKER_NAMES = {"check": "Tick", "cross": "Cross", "star": "Star", "heart": "Heart", "number": "Numbers (1, 2, 3... in order)"}
 ADJUST_NAMES = {"brightness": "Brightness", "contrast": "Contrast", "saturation": "Saturation", "warmth": "Warmth",
                 "sharpness": "Sharpness"}
+STRIP_AFTER_MS = 1000  # a video reelport plays: its timeline's pictures after its first frame, or this long at most
 PICTURES = "Pictures (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.tif *.tiff *.avif *.heic)"
 SHAPES = [("Free", None), ("Original", "original"), ("1:1", (1, 1)), ("4:5", (4, 5)), ("16:9", (16, 9)),
           ("9:16", (9, 16))]
@@ -183,6 +184,8 @@ class EditorWindow(Frameless, QWidget):
 
     def __init__(self, files: list[tuple[Path, str]], edits: Edits | None = None, watermark: dict | None = None):
         super().__init__()
+        if any(category(fmt) == "Video" for _, fmt in files):
+            playback.warm()  # the player's graphics device made while the window is (about 200 ms, once)
         self.setObjectName("editor")
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_StyledBackground)
@@ -204,6 +207,7 @@ class EditorWindow(Frameless, QWidget):
         self.video: dict | None = None  # the video shown: its path, length and size
         self.video_time = 0.0
         self.strips: dict[Path, list] = {}  # each video's timeline pictures, once made
+        self.strip_wait = None  # (path, length, size) of the pictures to make once the first frame is in
         self.synced = False  # the player is at video_time (it starts at 0 until it's needed)
         self.still_token = 0
         self.still_timer = QTimer(self)  # paused, sought or changed: FFmpeg's own still once it rests
@@ -921,9 +925,8 @@ class EditorWindow(Frameless, QWidget):
         self._close_video()
         info = None
         if frame is not None and category(fmt) == "Video" and playback.available():
-            from ..converters import media
             try:
-                info = media.probe(path)
+                info = playback.probe(path)  # reelport's facts (ffprobe's when reelport can't read it)
             except Exception:  # noqa: BLE001 - no length known: Trim stays off
                 info = None
         self.rail_buttons["trim"].setEnabled(info is not None)
@@ -934,25 +937,28 @@ class EditorWindow(Frameless, QWidget):
                 self.choose_tool("crop")
             return
         duration = float(info.get("duration") or 0)
-        self.video = {"path": path, "duration": duration, "size": (frame.width, frame.height)}
+        self.video = {"path": path, "duration": duration, "size": (frame.width, frame.height), "engine": info["engine"]}
         self.video_time = min(1.0, duration / 2)  # where the stage's first picture is from
         self.timeline.set_video(duration)
         self.timeline.set_position(self.video_time)
+        self.strip_wait = None
         if path in self.strips:
             self.timeline.set_pictures(self.strips[path])
         else:
-            job = playback.StripJob(path, duration, (frame.width, frame.height))
-            job.got.connect(self._strip_got)
-            self._keep(job)
-            job.start()
+            self.strip_wait = (path, duration, (frame.width, frame.height))
         try:
-            self.playback = playback.Playback(path)
+            self.playback = playback.Playback(path, engine=info["engine"], start=self.video_time)
         except Exception:  # noqa: BLE001 - no playback: the still frame stays
             self.playback = None
         if self.playback is not None:
+            self.synced = self.playback.at_start  # reelport opens where the stage is: its first frame is that one
             self.playback.frame.connect(self._live_frame)
             self.playback.state.connect(self._play_state)
             self._size_playback()
+        if self.playback is None or self.playback.engine != "reelport":
+            self._start_strip()
+        else:  # once the first frame is in (the strip would take the warm graphics device), or soon anyway
+            QTimer.singleShot(STRIP_AFTER_MS, self._start_strip)
         self.play_btn.setEnabled(self.playback is not None)
         self._sync_trim()
         self._show_time()
@@ -963,6 +969,16 @@ class EditorWindow(Frameless, QWidget):
         self.playback, self.video, self.synced = None, None, False
         self.still_token += 1
         self._play_icon(False)
+
+    def _start_strip(self) -> None:
+        """The timeline's pictures for the video shown, if they're still to make."""
+        wait, self.strip_wait = self.strip_wait, None
+        if wait is None or self.video is None or self.video["path"] != wait[0] or wait[0] in self.strips:
+            return
+        job = playback.StripJob(*wait)
+        job.got.connect(self._strip_got)
+        self._keep(job)
+        job.start()
 
     def _strip_got(self, path: Path, pictures: list) -> None:
         self.strips[path] = pictures
@@ -1041,6 +1057,8 @@ class EditorWindow(Frameless, QWidget):
         follows once it's paused."""
         if self.video is None:
             return
+        if self.strip_wait is not None:
+            self._start_strip()
         self.video_time = seconds
         self.timeline.set_position(seconds)
         self._show_time()
@@ -1091,10 +1109,16 @@ class EditorWindow(Frameless, QWidget):
             return
         self.still_token += 1
         job = playback.StillJob(self.still_token, self.video["path"], self.video_time, self.edit().picture_settings(),
-                                self.video["size"])
+                                self.video["size"], self._engine())
         job.done.connect(self._still_done)
         self._keep(job)
         job.start()
+
+    def _engine(self) -> str:
+        """Who plays the video shown (FFmpeg's stills and saved frames take its colours)."""
+        if self.playback is not None:
+            return self.playback.engine
+        return self.video["engine"] if self.video is not None else "ffmpeg"
 
     def _still_done(self, token: int, seconds: float, picture) -> None:
         if token != self.still_token or picture is None or self.video is None:
@@ -1160,7 +1184,7 @@ class EditorWindow(Frameless, QWidget):
                                          ("watermark_image", mark["image"]), ("watermark_opacity", mark["opacity"])) if v}}
         self.frame_btn.setEnabled(False)
         self.frame_note.setText("Saving the frame…")
-        job = playback.FrameJob(path, self.video_time, settings)
+        job = playback.FrameJob(path, self.video_time, settings, self._engine())
         job.done.connect(self._frame_saved)
         self._keep(job)
         job.start()

@@ -1380,11 +1380,11 @@ def test_pause_pauses_while_the_player_is_loading(window, tmp_path, app):
     e = _editor(window, [_clip(tmp_path)], "mp4")
     e.toggle_play()
     assert _pump(app, lambda: e.video_time > 1.2, 10)
-    e.playback._changed("loading")  # what the player sends while it waits on the decoder
+    e.playback.inner._changed("loading")  # what the player sends while it waits on the decoder
     assert e.playback.playing
     e.toggle_play()
     assert e.play_btn.icon == "play" and not e.playback.playing
-    assert _pump(app, lambda: not e.playback.player.playing, 5)  # the player itself paused
+    assert _pump(app, lambda: not e.playback.player_playing, 5)  # the player itself paused
     e.close()
 
 
@@ -1404,12 +1404,12 @@ def test_the_end_of_the_part_kept_stops_it_even_when_the_window_is_busy(window, 
     try:
         e.toggle_play()
         assert _pump(app, lambda: e.video_time > 1.2, 10)
-        assert _pump(app, lambda: not e.playback.player.playing, 10)
+        assert _pump(app, lambda: not e.playback.player_playing, 10)
         _pump(app, lambda: False, 0.6)
     finally:
         busy.stop()
     assert abs(e.video_time - 2.0) <= 0.05, e.video_time
-    assert abs(e.playback.player.position - 2.0) <= 0.05, e.playback.player.position
+    assert abs(e.playback.player_position - 2.0) <= 0.05, e.playback.player_position
     e.close()
 
 
