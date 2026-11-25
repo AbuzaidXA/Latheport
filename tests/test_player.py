@@ -433,7 +433,9 @@ def test_a_song_shows_its_cover_and_title_and_never_a_black_window(app, samples,
     p, session = open_player(app, song, settings)
     try:
         assert pump(app, lambda: p.state == rp.State.PLAYING), p.state
-        assert p.sound_only and p.panel.isVisible() and p.bar.isVisible()
+        assert p.sound_only and p.panel.isVisible()
+        # the bar follows the cover's first paint (show_controls), or the 0.5 s fallback: no later than that
+        assert pump(app, lambda: p.bar.isVisible(), 0.6), "no bar 0.6 s after the song began"
         assert p.panel.title == "Test Title" and p.panel.subtitle == "Pure Tech"
         assert p.panel.picture is not None and p.panel.picture.width() == 40
         img = p.panel.grab().toImage()
