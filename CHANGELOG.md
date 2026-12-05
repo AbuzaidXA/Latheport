@@ -2,6 +2,10 @@
 
 Newest first. Each entry is dated by when it landed.
 
+## Unreleased
+
+- **Fixed: KML and KMZ lost GPS times**. Waypoint timestamps are read back, and track segments with a timestamp at every point keep their times when written. Contributed by [@maoji-y](https://github.com/maoji-y) in [#16](https://github.com/puretechteam/Latheport/pull/16).
+
 ## 2026-12-05: Latheport 1.5.3, updates keep coming after the move to Crisp Tech, two contributed fixes
 
 - **Updates keep coming after Latheport moves to [github.com/crisptech](https://github.com/crisptech)**: the daily update check now asks the new home first and the old one (github.com/puretechteam) after it, and takes a release and its download from either. Copies older than 1.5.3 keep finding updates too, as long as GitHub forwards the old address.
