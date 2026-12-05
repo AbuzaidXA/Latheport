@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "latheport"
-version = "1.5.2"
+version = "1.5.3"
 description = "Convert, compress, edit or extract any file."
 readme = "README.md"
 license = "MIT"
