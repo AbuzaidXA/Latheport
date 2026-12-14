@@ -4,6 +4,7 @@ Newest first. Each entry is dated by when it landed.
 
 ## Unreleased
 
+- Text extraction and searchable PDFs now read multi-column pages one column at a time, keeping short table cells in rows.
 - **Fixed: mail and saved pages** with unknown character sets open again. Outlook messages respect Unicode signatures and recorded code pages. Contributed by [@mikeyerke](https://github.com/mikeyerke) in [#85](https://github.com/crisptech/Latheport/pull/85).
 - Calendar CSV and JSON conversions now keep meeting organizers and attendees with their addresses, categories, and excluded dates from recurring events. Contributed by [@cangen185-sudo](https://github.com/cangen185-sudo) in [#78](https://github.com/crisptech/Latheport/pull/78).
 - **Comic to PDF: the comic's `ComicInfo.xml`** now names the PDF's document details. Its `Title` becomes the PDF's title, its `Writer` the author and its `Series` the subject, so a reader's window and library show the comic's own name; a comic without `ComicInfo.xml` gets a PDF with no title, as before. A comic with a series but no title of its own is named after its series and number (`Night Watch 3`), as bookport reads it as an ebook, and a `ComicInfo.xml` larger than 4 MB is left unread instead of being held in memory. Contributed by [@dongheun89](https://github.com/dongheun89) in [#86](https://github.com/crisptech/Latheport/pull/86), and the series-and-number title and the read cap by [@minlee95333](https://github.com/minlee95333) in [#91](https://github.com/crisptech/Latheport/pull/91).
