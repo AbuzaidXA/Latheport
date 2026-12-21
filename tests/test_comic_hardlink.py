@@ -72,3 +72,21 @@ def test_folder_to_cbt_stores_regular_files(tmp_path):
         members = tf.getmembers()
         assert len(members) == 3
         assert all(m.isfile() and not m.islnk() and not m.issym() for m in members)
+
+
+def test_folder_to_cbt_copies_prelinked_source_pages_as_regular_files(tmp_path):
+    src = tmp_path / "pages"
+    src.mkdir(parents=True)
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 60), (200, 10, 10)).save(buf, "PNG")
+    data = buf.getvalue()
+    (src / "001.png").write_bytes(data)
+    os.link(src / "001.png", src / "002.png")
+    (src / "003.png").write_bytes(data)
+
+    cbt = pipeline.convert(src, "cbt", out_dir=tmp_path / "out_cbt_prelinked", report=Report())
+    with tarfile.open(cbt, "r") as tf:
+        members = tf.getmembers()
+        assert len(members) == 3
+        assert all(m.isfile() and not m.islnk() and not m.issym() for m in members)
+        assert [m.size for m in members] == [len(data)] * 3
