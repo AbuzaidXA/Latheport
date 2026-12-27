@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import os
+import stat
 import tarfile
 import zipfile
 from pathlib import Path
@@ -90,3 +91,25 @@ def test_folder_to_cbt_copies_prelinked_source_pages_as_regular_files(tmp_path):
         assert len(members) == 3
         assert all(m.isfile() and not m.islnk() and not m.issym() for m in members)
         assert [m.size for m in members] == [len(data)] * 3
+
+
+def test_folder_to_cbz_copies_readonly_source_page(tmp_path, monkeypatch):
+    src = tmp_path / "pages"
+    pages = _make_pages(src, 1)
+    page = pages[0]
+    os.chmod(page, stat.S_IREAD)
+    seen_nlinks: list[int] = []
+    real_compress = comics_mod.compress
+
+    def inspect_compress(work: Path, dst: Path, dst_fmt: str) -> None:
+        for p in sorted(work.rglob("*.png")):
+            seen_nlinks.append(os.stat(p).st_nlink)
+        real_compress(work, dst, dst_fmt)
+
+    monkeypatch.setattr(comics_mod, "compress", inspect_compress)
+    try:
+        pipeline.convert(src, "cbz", out_dir=tmp_path / "out_readonly", report=Report())
+        assert seen_nlinks == [1]
+        assert not (os.stat(page).st_mode & stat.S_IWRITE)
+    finally:
+        os.chmod(page, stat.S_IREAD | stat.S_IWRITE)

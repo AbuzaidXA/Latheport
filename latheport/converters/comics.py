@@ -4,6 +4,7 @@ import io
 import os
 import re
 import shutil
+import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -162,10 +163,11 @@ def folder_to_comic(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
         out = work / path.relative_to(src)
         out.parent.mkdir(parents=True, exist_ok=True)
         # Hard links share the source file: nothing may open a work file for writing (compress() only reads).
-        # Only link each (st_dev, st_ino) once so pre-linked source pages become regular files in tar/CBT.
+        # Only link each (st_dev, st_ino) once so pre-linked source pages become regular files in tar/CBT,
+        # and copy read-only files so Windows temp cleanup never clears the source's read-only attribute.
         st = path.stat()
         key = (st.st_dev, st.st_ino)
-        if key not in seen_inodes:
+        if key not in seen_inodes and st.st_mode & stat.S_IWRITE:
             seen_inodes.add(key)
             try:
                 os.link(path, out)
