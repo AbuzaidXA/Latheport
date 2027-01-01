@@ -9,6 +9,8 @@ import sys
 
 from pixport import colour
 
+from .. import textsize
+
 
 def describe(rgb) -> list[str]:
     from pixport.colour import names
@@ -25,6 +27,7 @@ def pick_now(zoom: int | None = None):
     from ..theme import apply_theme
     from .hotkey import Hotkeys
     from .overlay import ZOOM_DEFAULT, Overlay
+    textsize.follow()
     app = QApplication.instance() or QApplication(sys.argv[:1])
     apply_theme(app)
     keys = Hotkeys()

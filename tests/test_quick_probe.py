@@ -2,7 +2,7 @@
 reelport's facts when it reads every one (the size, the pixel format and matrix as ffprobe names them, the sound's
 rate), so a plain conversion runs no ffprobe (about 40 ms each); anything reelport can't read, or a codec whose
 headers it doesn't read, goes to ffprobe as before, and the conversion comes out the same file. The editor's probe
-now takes reelport's facts for files it doesn't decode (ProRes, PNG or QuickTime RLE in MOV, Theora) instead of
+now takes reelport's facts for files it doesn't decode (DNxHR, PNG or QuickTime RLE in MOV, Theora) instead of
 asking ffprobe, with the same length. Every check has a control that must fail."""
 
 from __future__ import annotations
@@ -49,10 +49,11 @@ FILES = {
     "theora": ("640x360", 48000, ["-c:v", "libtheora", "-c:a", "libvorbis"], "ogv"),
     "aac96": ("640x360", 96000, [*X], "mp4"),
     "prores": ("640x360", 0, ["-c:v", "prores_ks", "-profile:v", "0"], "mov"),
+    "dnxhr": ("640x360", 0, ["-c:v", "dnxhd", "-profile:v", "dnxhr_lb", "-pix_fmt", "yuv422p"], "mov"),
     "png": ("640x360", 0, ["-c:v", "png", "-pix_fmt", "rgb24"], "mov"),
     "qtrle": ("640x360", 0, ["-c:v", "qtrle"], "mov"),
 }
-NOT_READ = {"prores"}  # reelport doesn't read ProRes's headers: no pixel format, so ffprobe answers
+NOT_READ = {"dnxhr"}  # reelport doesn't read DNxHR's headers: no pixel format, so ffprobe answers
 
 
 @pytest.fixture(scope="module")
@@ -94,13 +95,16 @@ def ffprobe_runs(monkeypatch):
 @needs_reelport
 @pytest.mark.parametrize("name", list(FILES))
 def test_quick_probe_gives_ffprobes_facts_without_ffprobe(files, ffprobe_runs, name):
-    """Every fact the same as ffprobe's (the length to 2 ms) and ffprobe not run, for each file reelport reads; for
-    one whose headers it doesn't read (ProRes) ffprobe runs once, the control that the count sees it."""
+    """Every fact the same as ffprobe's (the length to 2 ms; the sound's channels and start are only ffprobe's) and
+    ffprobe not run, for each file reelport reads; for one whose headers it doesn't read (DNxHR) ffprobe runs once,
+    the control that the count sees it."""
     slow = media.probe(files[name])
     assert len(ffprobe_runs) == 1
     quick = media.probe(files[name], quick=True)
     assert len(ffprobe_runs) == (2 if name in NOT_READ else 1), name
     assert abs(quick.pop("duration") - slow.pop("duration")) <= 0.002
+    if name not in NOT_READ:
+        assert slow.pop("channels") == bool(slow["audio"]) and slow.pop("late", 0.0) < 0.1
     assert quick == slow, name
 
 
@@ -161,7 +165,7 @@ def _old_json(path, real):
         t = {k: v for k, v in t.items() if k not in ("pix_fmt", "color_space")}
         if t["kind"] == "video" and t["codec"] == "Theora":
             continue
-        if t["kind"] == "video" and not t["playable"] and t["codec"] in ("apco", "png?", "rle?"):
+        if t["kind"] == "video" and not t["playable"] and t["codec"] in ("AVdh", "png?", "rle?"):
             t.update(width=0, height=0)
         if t["kind"] == "sound" and t["rate"] == 96000:
             t["rate"] = 48000
@@ -171,7 +175,7 @@ def _old_json(path, real):
 
 @needs_ffmpeg
 @needs_reelport
-@pytest.mark.parametrize("name", ["prores", "png", "qtrle", "theora", "aac96"])
+@pytest.mark.parametrize("name", ["dnxhr", "png", "qtrle", "theora", "aac96"])
 def test_the_editors_probe_takes_reelports_facts_for_files_it_doesnt_decode(files, monkeypatch, name):
     """The editor's probe (playback.probe) on files whose fields reelport had wrong: before, a size of 0x0 or no
     video track sent it to ffprobe (media.probe) and a 96 kHz sound read 48000; now reelport's facts stand, with

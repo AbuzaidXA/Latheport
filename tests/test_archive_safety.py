@@ -256,10 +256,10 @@ def test_7z_hostile_names(fence):
                                      "empty.txt": b""},
               rename={"xx/up.txt": "../up.txt", "d/qqx.txt": "d/q:x.txt", "zzz.txt": "z:z.txt"})
     files, notes = fence.extract(arc)
-    assert files == {"_CON": b"con", "ok.txt": b"ok", "empty.txt": b""}
-    # py7zr won't write a name with a ':' on Windows, so those are left out too (zip, tar and
-    # 7-Zip turn the ':' into "_")
-    assert notes[0].startswith("3 entries skipped")
+    # a ':' becomes "_" as in zip, tar and 7-Zip (py7zr used to leave those entries out); only the name that
+    # climbs out of the folder is left out
+    assert files == {"_CON": b"con", "ok.txt": b"ok", "empty.txt": b"", "d/q_x.txt": b"qx", "z_z.txt": b"drive-like"}
+    assert notes[0].startswith("1 entry skipped")
 
 
 @pytest.mark.parametrize("damage", ["truncated", "bad-crc"])
@@ -505,14 +505,17 @@ text.write_text(" ".join(rng.choice(["alpha", "beta", "gamma", "delta"]) for _ i
 arc = work / "ppmd.7z"
 with py7zr.SevenZipFile(arc, "w", filters=[{"id": py7zr.FILTER_PPMD, "order": 6, "mem": 24}]) as z:
     z.write(text, "big.txt")
-import threading
-token = cancel.Token()
-threading.Timer(0.3, token.cancel).start()  # Cancel part-way through (it takes seconds to unpack)
+class PartWay(cancel.Token):  # Cancel once the first megabyte is out: part-way through on any machine
+    def moved(self, n):
+        super().moved(n)
+        if 1 << 20 <= self.done < self.expected and not self.cancelled:
+            self.cancel()
+token = PartWay()
 try:
     with cancel.using(token):
         extract_to(arc, work / "out", "7z")
 except cancel.Cancelled:
-    print("stopped")
+    print("stopped", token.done < token.expected)
 gc.collect()  # what the stopped extraction left: pyppmd crashed here, freeing its half-used decoder
 print("ok")
 '''
@@ -526,4 +529,4 @@ def test_cancelling_a_ppmd_7z_does_not_crash(tmp_path):
     p = subprocess.run([sys.executable, "-c", CANCEL_PPMD, str(tmp_path)], capture_output=True, text=True, check=False,
                        timeout=300)
     assert p.returncode == 0, (p.returncode, p.stdout, p.stderr[-500:])
-    assert p.stdout.split() == ["stopped", "ok"]
+    assert p.stdout.split() == ["stopped", "True", "ok"]

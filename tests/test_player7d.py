@@ -134,7 +134,7 @@ def test_the_player_hands_reelport_the_window_the_style_and_the_theme(app, setti
         assert calls(s, "visual_style") == [(rp.Visual.LEVELS,)]
         (light, dark, which), = calls(s, "visual_colours")
         assert light.bar == int(theme.LIGHT["accent"][1:], 16) and dark.surface == int(theme.DARK["surface"][1:], 16)
-        assert which == (rp.Theme.DARK if theme.THEME["bg"] == theme.DARK["bg"] else rp.Theme.LIGHT)
+        assert which == (rp.Theme.DARK if theme.is_dark() else rp.Theme.LIGHT)
         p.set_visualizer("bars")
         p.set_visualizer("off")
         assert calls(s, "visual_style")[1:] == [(rp.Visual.BARS,), (rp.Visual.OFF,)]

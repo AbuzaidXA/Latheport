@@ -18,6 +18,8 @@ import re
 import sys
 from dataclasses import dataclass
 
+from .. import textsize
+
 
 @dataclass(frozen=True)
 class Monitor:
@@ -40,7 +42,7 @@ class Monitor:
 
     @property
     def scale(self) -> float:
-        return self.dpi / 96
+        return self.dpi / 96 * textsize.factor()
 
     @property
     def percent(self) -> int:

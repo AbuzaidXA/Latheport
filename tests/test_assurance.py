@@ -86,7 +86,7 @@ def test_loss_outweighs_a_step(monkeypatch):
     monkeypatch.setattr(registry, "_edges", fake)
     assert str(registry.find_route("aaa", "ccc")) == "aaa -> bbb -> ccc"
     # ...but an engine still to install costs more than any one loss
-    fake["bbb"] = [registry.Edge("bbb", "ccc", noop, engine="libreoffice")]
+    fake["bbb"] = [registry.Edge("bbb", "ccc", noop, engine="ffmpeg")]
     monkeypatch.setattr(registry.engines, "available", lambda key: False)
     assert str(registry.find_route("aaa", "ccc")) == "aaa -> ccc"
 

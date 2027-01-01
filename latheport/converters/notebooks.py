@@ -4,7 +4,9 @@ cells as code blocks, and their saved outputs (text, tables, pictures) below the
 import base64
 import html
 import json
+import re
 from pathlib import Path
+from urllib.parse import unquote
 
 from ..errors import ConversionError
 from ..registry import converter
@@ -14,6 +16,13 @@ from .markup import page
 
 def _text(value) -> str:
     return "".join(value) if isinstance(value, list) else str(value or "")
+
+
+def _fence(text: str, info: str = "") -> str:
+    """Wrap text in a backtick fence longer than any backtick run inside it."""
+    runs = re.findall(r"`+", text)
+    ticks = "`" * max(3, max((len(r) for r in runs), default=0) + 1)
+    return f"{ticks}{info}\n{text}\n{ticks}"
 
 
 def _load(src: Path) -> tuple[list[dict], str]:
@@ -27,12 +36,28 @@ def _load(src: Path) -> tuple[list[dict], str]:
     return cells, lang
 
 
+# nbformat 3 keeps an output's forms on the output itself, under short names (nbformat 4: "data", by MIME type)
+_V3_FORMS = {"text": "text/plain", "html": "text/html", "png": "image/png", "jpeg": "image/jpeg",
+             "svg": "image/svg+xml", "markdown": "text/markdown"}
+_V3_KINDS = {"pyout": "execute_result", "pyerr": "error"}
+
+
+def _heading(cell: dict, source: str) -> str:
+    """An nbformat 3 heading cell as a Markdown heading: its level as # marks, on one line."""
+    level = cell.get("level")
+    level = min(max(level, 1), 6) if isinstance(level, int) and not isinstance(level, bool) else 1
+    title = " ".join(source.split())
+    return f"{'#' * level} {title}" if title else ""
+
+
 def _outputs(cell: dict, as_html: bool) -> list[str]:
     """Each saved output as a Markdown (or HTML) snippet, richest form first."""
     parts = []
     for out in cell.get("outputs", []):
-        kind = out.get("output_type")
-        data = out.get("data", {})
+        kind = _V3_KINDS.get(out.get("output_type"), out.get("output_type"))
+        data = out.get("data")
+        if not isinstance(data, dict):
+            data = {} if kind == "stream" else {mime: out[name] for name, mime in _V3_FORMS.items() if name in out}
         if kind == "stream":
             text = _text(out.get("text"))
         elif kind == "error":
@@ -40,7 +65,7 @@ def _outputs(cell: dict, as_html: bool) -> list[str]:
         else:
             text = None
         if text is not None:
-            parts.append(f"<pre>{html.escape(text)}</pre>" if as_html else f"```\n{text.rstrip()}\n```")
+            parts.append(f"<pre>{html.escape(text)}</pre>" if as_html else _fence(text.rstrip()))
             continue
         image = next((m for m in ("image/png", "image/jpeg", "image/gif") if m in data), None)
         if image:
@@ -54,11 +79,47 @@ def _outputs(cell: dict, as_html: bool) -> list[str]:
         elif as_html and "text/html" in data:
             parts.append(_text(data["text/html"]))  # pandas tables and the like
         elif "text/markdown" in data:
-            parts.append(_text(data["text/markdown"]))
+            md_text = _text(data["text/markdown"])
+            if as_html:
+                from bookport.fmt import gfm
+                parts.append(gfm.to_html(md_text, tagfilter=False))
+            else:
+                parts.append(md_text)
         elif "text/plain" in data:
             text = _text(data["text/plain"])
-            parts.append(f"<pre>{html.escape(text)}</pre>" if as_html else f"```\n{text.rstrip()}\n```")
+            parts.append(f"<pre>{html.escape(text)}</pre>" if as_html else _fence(text.rstrip()))
     return parts
+
+
+def _with_attachments(cell: dict, source: str) -> str:
+    """Turn a Markdown cell's attachment: references into the pictures' data URIs."""
+    uris: dict[str, str] = {}
+    for name, data in (cell.get("attachments") or {}).items():
+        image = next((m for m in ("image/png", "image/jpeg", "image/gif", "image/svg+xml") if m in data), None)
+        if image is None:
+            continue
+        raw = _text(data[image])
+        if image == "image/svg+xml":
+            uri = "data:image/svg+xml;base64," + base64.b64encode(raw.encode()).decode()
+        else:
+            uri = f"data:{image};base64,{raw.replace(chr(10), '')}"
+        uris[name] = uri
+    if not uris:
+        return source
+
+    def _replace(match: re.Match[str]) -> str:
+        if match.group("quoted") is not None:
+            ref = match.group("quoted")
+            uri = uris.get(ref) or uris.get(unquote(ref))
+            return f'{match.group("attr")}{match.group("q")}{uri}{match.group("q")}' if uri else match.group(0)
+        ref = match.group("bare")
+        return uris.get(ref) or uris.get(unquote(ref)) or match.group(0)
+
+    return re.sub(
+        r'(?P<attr>(?i:\bsrc\s*=\s*))(?P<q>["\'])attachment:(?P<quoted>[^"\']+)\2|attachment:(?P<bare>[^\s)"\'>]+)',
+        _replace,
+        source,
+    )
 
 
 def notebook_markdown(src: Path) -> str:
@@ -68,10 +129,12 @@ def notebook_markdown(src: Path) -> str:
         source = _text(cell.get("source", cell.get("input", ""))).rstrip()
         kind = cell.get("cell_type")
         if kind == "markdown":
-            blocks.append(source)
+            blocks.append(_with_attachments(cell, source))
+        elif kind == "heading":  # nbformat 3
+            blocks.append(_heading(cell, source))
         elif kind == "code":
             if source:
-                blocks.append(f"```{lang}\n{source}\n```")
+                blocks.append(_fence(source, lang))
             blocks += _outputs(cell, as_html=False)
         elif source:  # raw cells
             blocks.append(source)
@@ -85,14 +148,17 @@ def ipynb_to_md(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
 
 @converter(inputs={"ipynb"}, outputs={"html"})
 def ipynb_to_html(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
-    import markdown
+    from bookport.fmt import gfm  # Jupyter's Markdown is GitHub's
     cells, lang = _load(src)
     body = []
     for cell in cells:
         source = _text(cell.get("source", cell.get("input", ""))).rstrip()
         kind = cell.get("cell_type")
         if kind == "markdown":
-            body.append(markdown.markdown(source, extensions=["extra", "sane_lists"]))
+            # GFM's filter is off: the cleaner below takes <script>, <iframe>... out whole, not as text
+            body.append(gfm.to_html(_with_attachments(cell, source), tagfilter=False))
+        elif kind == "heading":  # nbformat 3
+            body.append(gfm.to_html(_heading(cell, source), tagfilter=False))
         elif kind == "code":
             if source:
                 body.append(f'<pre><code class="language-{lang}">{html.escape(source)}</code></pre>')

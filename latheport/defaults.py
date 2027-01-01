@@ -1,9 +1,10 @@
-"""Latheport as a default app for video and sound: listed in Settings > Apps > Default apps and in "Open with",
-with the player as the open verb.
+"""Latheport as a default app for video, sound and Markdown: listed in Settings > Apps > Default apps and in "Open
+with", with the player as the open verb for video and sound and the Markdown window for Markdown (command(kind)).
 
 Registered per user, under HKEY_CURRENT_USER only, as Windows documents it for desktop programs:
-- a ProgID per kind of file (Software\\Classes\\Latheport.Video.mp4, Latheport.Sound.flac...): its type name, icon
-  and an open command that plays the file;
+- a ProgID per kind of file (Software\\Classes\\Latheport.Video.mp4, Latheport.Sound.flac,
+  Latheport.Markdown.md...): its type name, icon and an open command that plays the file (or shows a Markdown file in
+  the Markdown window);
 - Software\\Classes\\.mp4\\OpenWithProgids names that ProgID, so "Open with" lists Latheport for .mp4;
 - Software\\Classes\\Applications\\Latheport.exe, with the same open command and the kinds it takes (SupportedTypes);
 - Software\\Latheport\\Capabilities (ApplicationName, ApplicationDescription, ApplicationIcon, FileAssociations),
@@ -28,24 +29,29 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .mdfile import MARKDOWN_EXTS
 from .quickplay import SOUND, VIDEO
 
 ROOT = "Software"  # under HKEY_CURRENT_USER; the tests point it at a scratch key
 APP = "Latheport"
 EXE = "Latheport.exe"
-DESCRIPTION = "Plays videos and music, and converts, compresses, edits or extracts any file."
+DESCRIPTION = "Plays videos and music, shows and edits Markdown, and converts, compresses, edits or extracts any file."
 SETTINGS_URI = f"ms-settings:defaultapps?registeredAppUser={APP}"
 
 NAMES = {"mp4": "MP4", "m4v": "M4V", "mov": "QuickTime", "mkv": "Matroska", "webm": "WebM", "avi": "AVI",
          "ts": "MPEG-TS", "mts": "AVCHD", "m2ts": "Blu-ray (M2TS)", "mpg": "MPEG", "mpeg": "MPEG", "vob": "DVD (VOB)",
-         "flv": "Flash", "f4v": "Flash (F4V)", "mp3": "MP3", "m4a": "M4A", "m4b": "Audiobook (M4B)", "aac": "AAC",
+         "flv": "Flash", "f4v": "Flash (F4V)", "mp3": "MP3", "mp2": "MPEG audio (MP2)", "mpa": "MPEG audio", "m4a": "M4A", "m4b": "Audiobook (M4B)", "aac": "AAC",
          "flac": "FLAC", "wav": "WAV", "ogg": "Ogg", "oga": "Ogg", "opus": "Opus", "mka": "Matroska", "ac3": "AC-3",
-         "eac3": "E-AC-3", "ec3": "E-AC-3", "dts": "DTS"}
+         "eac3": "E-AC-3", "ec3": "E-AC-3", "dts": "DTS", "ogv": "Ogg", "wmv": "Windows Media", "asf": "Windows Media",
+         "dv": "DV", "3gp": "3GP", "3g2": "3GP", "divx": "DivX", "mxf": "MXF", "wma": "Windows Media", "aiff": "AIFF",
+         "aif": "AIFF", "wv": "WavPack"}
 
 
 def extensions() -> dict[str, str]:
-    """Each extension the player takes, with its kind ("Video" or "Sound"): reelport's list (quickplay.py)."""
-    return {**{e: "Video" for e in sorted(VIDEO)}, **{e: "Sound" for e in sorted(SOUND)}}
+    """Each extension Latheport is offered for, with its kind: "Video" or "Sound" (the player's, reelport's list in
+    quickplay.py) or "Markdown" (the Markdown window's, mdfile.MARKDOWN_EXTS)."""
+    return {**{e: "Video" for e in sorted(VIDEO)}, **{e: "Sound" for e in sorted(SOUND)},
+            **{e.lstrip("."): "Markdown" for e in MARKDOWN_EXTS}}
 
 
 def progid(ext: str, kind: str) -> str:
@@ -54,21 +60,27 @@ def progid(ext: str, kind: str) -> str:
 
 def _ours(name: str) -> bool:
     """Whether a key under Classes is one of this app's ProgIDs (also of a kind an older build covered)."""
-    return name.startswith((f"{APP}.Video.", f"{APP}.Sound."))
+    return name.startswith((f"{APP}.Video.", f"{APP}.Sound.", f"{APP}.Markdown."))
 
 
 def type_name(ext: str, kind: str) -> str:
-    """What Explorer's Type column says for a file Latheport opens: "Matroska video", "FLAC audio"."""
+    """What Explorer's Type column says for a file Latheport opens: "Matroska video", "FLAC audio", "Markdown
+    document"."""
+    if kind == "Markdown":
+        return "Markdown document"
     return f"{NAMES.get(ext, ext.upper())} {'video' if kind == 'Video' else 'audio'}"
 
 
-def command() -> str:
-    """The open verb: the player. The built app plays a lone video or song from its first line (gui_entry.py);
-    from source, `latheport play`."""
+def command(kind: str = "Video") -> str:
+    """The open verb. For video and sound, the player: the built app plays a lone video or song from its first line
+    (gui_entry.py); from source, `latheport play`. For Markdown, the Markdown window: the built app hands a lone
+    Markdown file to the one running Latheport (instance.py), which opens it there; from source, `latheport FILE`
+    does the same (cli.py)."""
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}" "%1"'
     pythonw = Path(sys.executable).with_name("pythonw.exe")
-    return f'"{pythonw if pythonw.exists() else sys.executable}" -m latheport play "%1"'
+    verb = "" if kind == "Markdown" else " play"
+    return f'"{pythonw if pythonw.exists() else sys.executable}" -m latheport{verb} "%1"'
 
 
 def icon() -> str:
@@ -212,8 +224,9 @@ def outdated() -> bool:
 
 
 def install() -> list[str]:
-    """Registers Latheport as a player Windows can offer for every extension in extensions(); returns them. Run
-    again it brings a registration up to date (a moved app, more kinds of files) and drops kinds no longer played.
+    """Registers Latheport as an app Windows can offer for every extension in extensions() (the player, or the
+    Markdown window); returns them. Run again it brings a registration up to date (a moved app, more kinds of files)
+    and drops kinds no longer taken.
     Nothing here makes Latheport the default: that's the user's pick (open_settings)."""
     import winreg
     k = _keys()
@@ -239,7 +252,7 @@ def install() -> list[str]:
         _set(base, "FriendlyTypeName", type_name(ext, kind))
         _set(rf"{base}\DefaultIcon", "", ico)
         _set(rf"{base}\shell", "", "open")
-        _set(rf"{base}\shell\open\command", "", cmd)
+        _set(rf"{base}\shell\open\command", "", command(kind) if kind == "Markdown" else cmd)
         owp = rf"{k['classes']}\.{ext}\OpenWithProgids"
         _create(owp, made, owned)
         _set(owp, pid, b"", winreg.REG_NONE)  # the documented form: a name, no data
@@ -310,8 +323,8 @@ def problems() -> list[str]:
         if not _exists(base):
             out.append(f"no ProgID {pid}")
             continue
-        if _value(rf"{base}\shell\open\command") != cmd:
-            out.append(f"{pid} doesn't open with the player")
+        if _value(rf"{base}\shell\open\command") != (command(kind) if kind == "Markdown" else cmd):
+            out.append(f"{pid} doesn't open with the {'Markdown window' if kind == 'Markdown' else 'player'}")
         if not _value(rf"{base}\DefaultIcon") or not _value(base):
             out.append(f"{pid} has no icon or type name")
         if pid not in _names(rf"{k['classes']}\.{ext}\OpenWithProgids", values=True):

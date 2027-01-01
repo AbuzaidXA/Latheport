@@ -2,7 +2,7 @@
 (startup.py), the recent list (recent.py) and the player's channel for the tray's controls (instance.ask).
 
 Nothing here touches the user's settings, Run key or Start menu: settings are a temp INI file, Start with Windows
-writes under a key of its own (HKCU\\Software\\Latheport\\pytest-run-<random>, removed after), and the right-click
+writes under a key of its own (HKCU\\Software\\Latheport-test-run-<random>, removed after), and the right-click
 menu, Start menu and Default apps switches are replaced by recorders. No real tray icon is added either: tests
 that need one get a stand-in for puretech-tray's Tray."""
 
@@ -46,11 +46,11 @@ def pump(app, until, timeout: float = 5.0) -> bool:
 
 @pytest.fixture
 def run_key():
-    """A Run key of the tests' own, under HKCU\\Software\\Latheport; gone again afterwards."""
-    key = rf"Software\Latheport\pytest-run-{uuid.uuid4().hex[:8]}"
+    """A Run key of the tests' own, beside the app's (HKCU\\Software\\Latheport-test-run-...); gone again afterwards."""
+    key = rf"Software\Latheport-test-run-{uuid.uuid4().hex[:8]}"
     yield key
     try:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)  # only the tests' own key; Software\Latheport stays
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)  # only the tests' own key
     except FileNotFoundError:
         pass
     with pytest.raises(FileNotFoundError):
@@ -145,8 +145,8 @@ PLAYING = {"pid": 1, "file": r"C:\v\film.mkv", "title": "Film", "playing": True,
 
 
 def test_the_menu_with_nothing_playing_and_nothing_recent():
-    assert shown(FakeApp()) == ["Open Latheport", "Open file…", "-", "Pick a colour", "Watch folders…", "Settings…",
-                                "Check for updates", "About Latheport", "-", "Quit Latheport"]
+    assert shown(FakeApp()) == ["Open Latheport", "Open file…", "-", "Pick a colour", "Watch folders…", "Disk space…",
+                                "Open editors", "Settings…", "Check for updates", "About Latheport", "-", "Quit Latheport"]
 
 
 def test_features_of_later_milestones_are_hidden(monkeypatch):
@@ -361,6 +361,20 @@ def test_each_setting_is_saved_and_read_back(window, run_key):
     again.close()
 
 
+def test_the_subtitle_settings_are_saved_and_read_back(window, run_key):
+    from latheport import subtitles
+    d = window.show_settings()
+    assert d.subs_auto.isChecked() and d.subs_code_page.currentData() == 0  # on, and guessed, unless changed
+    d.subs_auto.setChecked(False)
+    d.subs_code_page.setCurrentIndex(d.subs_code_page.findData(1253))
+    d.close()
+    assert str(window.settings.value(subtitles.AUTO_KEY)) == "0"
+    assert int(window.settings.value(subtitles.CODE_PAGE_KEY)) == 1253
+    again = window.show_settings()
+    assert not again.subs_auto.isChecked() and again.subs_code_page.currentText() == "Greek (Windows-1253)"
+    again.close()
+
+
 def test_start_with_windows_from_settings_writes_the_test_key_and_keeps_the_tray(window, run_key):
     d = window.show_settings()
     d.autostart.setChecked(True)
@@ -415,8 +429,8 @@ def test_the_menu_button_has_settings_and_no_switches(window):
     from PySide6.QtWidgets import QToolButton
     btn = next(b for b in window.findChildren(QToolButton) if b.menu() is not None)
     texts = [a.text() for a in btn.menu().actions() if a.text()]
-    assert texts == ["Settings…", "Pick a colour…", "Watch folders…", "Engines…", "Help and chat on Discord",
-                     "About Latheport"]
+    assert texts == ["Photo editor…", "Video editor…", "Sound editor…", "Multitrack…", "Open disc…", "Open camera…", "Watch folders…",
+                     "Disk space…", "Pick a colour…", "Settings…", "Engines…", "Help and chat on Discord", "About Latheport"]
 
 
 @pytest.mark.parametrize("dark", [False, True])

@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import resets
 from .chrome import CaptionButtons, Frameless
 from .errors import ConversionError
 
@@ -1125,6 +1126,7 @@ class ViewerWindow(Frameless, QWidget):
         self.clock = QLabel("")
         self.clock.setObjectName("muted")
         self.take = QComboBox()
+        resets.on(self.take, 0)
         row.addWidget(self.play)
         row.addWidget(self.timeline, 1)
         row.addWidget(self.clock)

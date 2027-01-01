@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import engines, options, overlay
+from .. import engines, options, overlay, resets
 from ..chrome import CaptionButtons, Dialog, Frameless
 from ..errors import ConversionError
 from ..formats import category
@@ -49,7 +49,7 @@ from . import frames as framing
 from . import jobs, playback
 from .look import GAP, INK, RAIL, IconButton, RailButton, Segmented, stylesheet
 from .model import Edits, History, render
-from .stage import HIDE_STYLE, WATERMARK, Stage
+from .stage import HIDE_STYLE, MARK_STYLE, STYLE, WATERMARK, Stage
 from .timeline import Timeline, clock
 
 TOOLS = [("crop", "crop", "Crop", "C"), ("adjust", "adjust", "Adjust", "A"), ("text", "text", "Text", "T"),
@@ -91,7 +91,7 @@ def _sep() -> QFrame:
 
 
 def _section(text: str) -> QLabel:
-    label = QLabel(text.upper())
+    label = QLabel(text)
     label.setObjectName("section")
     return label
 
@@ -374,6 +374,10 @@ class EditorWindow(Frameless, QWidget):
         self.meme_btn = QPushButton("Meme")
         self.meme_btn.setToolTip("Big upper-case captions at the top and bottom: type to replace the top one")
         self.remove_btn = IconButton("delete", "Delete the text chosen (Delete)")
+        resets.on(self.font_box, resets.row_of(self.font_box, STYLE["font"]))
+        resets.on(self.size_bar, round(STYLE["size"] * 100), words="the usual size")
+        resets.on(self.edge_box, resets.row_of(self.edge_box, STYLE["edge"]))
+        resets.on(self.colour_btn, STYLE["colour"], now=self._text_colour, put=lambda c: self._style(colour=c), words="white")
         self.font_box.activated.connect(lambda _: self._style(font=self.font_box.currentData()))
         # dragged: shown as it goes, one Undo step when let go; a key: a step each, the keys staying on the slider
         self.size_bar.valueChanged.connect(lambda v: self._style(size=v / 100, commit=not self.size_bar.isSliderDown(),
@@ -456,6 +460,7 @@ class EditorWindow(Frameless, QWidget):
             self.speed_box.addItem(st.shown(value), value)
         self.speed_box.setToolTip(st.help)
         self.speed_box.activated.connect(lambda _: self._pace(speed=self.speed_box.currentData()))
+        resets.on(self.speed_box, 0)
         lay.addWidget(self.speed_box)
         self.pitch = Segmented([("Pitch kept", None), ("Pitch changes", "change")], options.SETTINGS["pitch"].help)
         self.pitch.changed.connect(lambda v: self._pace(pitch=v))
@@ -506,6 +511,7 @@ class EditorWindow(Frameless, QWidget):
         self.hide_strength.valueChanged.connect(lambda v: self.hide_strength_value.setText(str(v)))
         self.hide_strength.sliderReleased.connect(self._hide_strength)
         self.hide_strength.valueChanged.connect(lambda _: None if self.hide_strength.isSliderDown() else self._hide_strength())
+        resets.on(self.hide_strength, HIDE_STYLE["strength"], also=(label, self.hide_strength_value))
         self.hide_remove = IconButton("delete", "Take off the part chosen (Delete)")
         self.hide_remove.clicked.connect(lambda: self.stage.remove_chosen())
         return self._row(self.hide_how, _sep(), label, self.hide_strength, self.hide_strength_value, _sep(), self.hide_remove)
@@ -542,12 +548,14 @@ class EditorWindow(Frameless, QWidget):
             slider, value = self._slider_row(lay, label, -100, 100)
             slider.valueChanged.connect(lambda v, n=name: self._adjust_moved(n, v))
             slider.sliderReleased.connect(self._record)
+            resets.on(slider, 0, also=(slider.name, value))
             self.adjust_sliders[name] = (slider, value)
         lay.addSpacing(GAP)
         lay.addWidget(_section("Straighten"))
         self.straighten, self.straighten_value = self._slider_row(lay, "Angle", -150, 150)
         self.straighten.setToolTip("Turn it level a little at a time (a grid shows while you drag); the edges are cut in so no corner is empty")
         self.straighten.valueChanged.connect(self._straighten_moved)
+        resets.on(self.straighten, 0, also=(self.straighten.name, self.straighten_value), words="0°")
         self.straighten.sliderPressed.connect(lambda: self._straightening(True))
         self.straighten.sliderReleased.connect(lambda: self._straightening(False))
         lay.addSpacing(GAP)
@@ -572,6 +580,7 @@ class EditorWindow(Frameless, QWidget):
         self.background.setToolTip("A smart tool finds the subject: the background is taken out (see-through), made "
                                    "white or black, or blurred like portrait mode")
         self.background.currentIndexChanged.connect(lambda _: self._background(self.background.currentData()))
+        resets.on(self.background, 0)
         smart.addWidget(self.background)
         self.copy_text = QPushButton("Copy the text in it")
         self.copy_text.setToolTip("A smart tool reads the text in the picture (OCR) and copies it, to paste anywhere")
@@ -596,6 +605,7 @@ class EditorWindow(Frameless, QWidget):
         self.fry.valueChanged.connect(lambda v: self.fry_value.setText(f"{v}%" if v else "Off"))
         self.fry.sliderReleased.connect(lambda: self._look(deepfry=self.fry.value() or None))
         self.fry.valueChanged.connect(lambda v: None if self.fry.isSliderDown() else self._look(deepfry=v or None))
+        resets.on(self.fry, 0, also=(self.fry_value,), words="off")
         fry_row.addWidget(self.fry, 1)
         fry_row.addWidget(self.fry_value)
         lay.addLayout(fry_row)
@@ -631,6 +641,8 @@ class EditorWindow(Frameless, QWidget):
         self.mark_opacity_value.setText(f"{self.mark_opacity.value()}%")
         self.mark_opacity.setToolTip("How solid the watermark is: 100% is fully solid")
         self.mark_opacity.valueChanged.connect(lambda v: (self.mark_opacity_value.setText(f"{v}%"), self._mark()))
+        resets.on(self.mark_corner, resets.row_of(self.mark_corner, WATERMARK["at"]))
+        resets.on(self.mark_opacity, WATERMARK["opacity"], also=(self.mark_opacity.name, self.mark_opacity_value), words=f"{WATERMARK['opacity']}%")
         self.mark_note = QLabel("")
         self.mark_note.setObjectName("muted")
         self.mark_note.setWordWrap(True)
@@ -664,7 +676,7 @@ class EditorWindow(Frameless, QWidget):
         row.addWidget(value)
         if lay is not None:
             lay.addLayout(row)
-        slider.parent_row = row
+        slider.parent_row, slider.name = row, name
         return slider, value
 
     def _draw_panel(self) -> QWidget:
@@ -689,10 +701,12 @@ class EditorWindow(Frameless, QWidget):
         lay.addLayout(grid)
         other = QPushButton("Another colour…")
         other.clicked.connect(self._other_colour)
+        resets.on(other, MARK_STYLE["colour"], now=lambda: self.stage.mark_style["colour"], put=lambda c: self._draw_style(colour=c), words="red")
         lay.addWidget(other)
         lay.addSpacing(GAP)
         lay.addWidget(_section("Line"))
         self.draw_width, self.draw_width_value = self._slider_row(lay, "Width", 1, 40)
+        resets.on(self.draw_width, round(MARK_STYLE["width"] * 1000), also=(self.draw_width.name, self.draw_width_value))
         self.draw_width.setToolTip("How thick lines are (the highlighter is four times as thick)")
         self.draw_width.valueChanged.connect(lambda v: self.draw_width_value.setText(str(v)))
         self.draw_width.sliderReleased.connect(lambda: self._draw_style(width=self.draw_width.value() / 1000))
@@ -719,6 +733,7 @@ class EditorWindow(Frameless, QWidget):
         stickers.addStretch(1)
         lay.addLayout(stickers)
         self.sticker_size, self.sticker_size_value = self._slider_row(lay, "Size", 3, 30)
+        resets.on(self.sticker_size, round(MARK_STYLE["size"] * 100), also=(self.sticker_size.name, self.sticker_size_value))
         self.sticker_size.valueChanged.connect(lambda v: self.sticker_size_value.setText(str(v)))
         self.sticker_size.sliderReleased.connect(lambda: self._draw_style(size=self.sticker_size.value() / 100))
         self.sticker_size.valueChanged.connect(
@@ -1458,10 +1473,13 @@ class EditorWindow(Frameless, QWidget):
             self.stage.setFocus()
         self._picked(self.stage.sel)
 
+    def _text_colour(self) -> str:
+        """Of the text chosen, or the next one."""
+        sel, texts = self.stage.sel, self.stage.edit.texts
+        return texts[sel]["colour"] if 0 <= sel < len(texts) else self.stage.style["colour"]
+
     def _colour(self) -> None:
-        sel = self.stage.sel
-        texts = self.stage.edit.texts
-        now = QColor(texts[sel]["colour"] if 0 <= sel < len(texts) else self.stage.style["colour"])
+        now = QColor(self._text_colour())
         chosen = pick_colour(self, now)
         if chosen is not None:
             self._style(colour=chosen.name())

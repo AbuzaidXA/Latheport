@@ -9,10 +9,11 @@ import datetime as dt
 import quopri
 import re
 import uuid
+from email.utils import quote, unquote
 from pathlib import Path
 
 from ..errors import ConversionError
-from ..registry import converter
+from ..registry import converter, note
 from ..textfile import read_text
 
 # ---- content lines
@@ -51,7 +52,7 @@ def _parse_line(line: str) -> tuple[str, dict[str, str], str]:
     if not m:
         return "", {}, ""
     head, value = m[1], m[2]
-    name, *params = head.split(";")
+    name, *params = re.findall(r'(?:[^;"]|"[^"]*")+', head) or [""]
     name = name.rsplit(".", 1)[-1].upper()
     found: dict[str, str] = {}
     for p in params:
@@ -164,7 +165,8 @@ def read_vcards(text: str) -> list[dict]:
                 _add(rec, "Email", _unescape(value))
             elif name == "TEL":
                 kinds = _types(params)
-                label = next((_TEL[t] for t in kinds if t in _TEL), "Phone")
+                # fax wins over the place: Outlook writes TEL;WORK;FAX, and the order of the types must not matter
+                label = "Fax" if "fax" in kinds else next((_TEL[t] for t in kinds if t in _TEL), "Phone")
                 _add(rec, label, _unescape(value).removeprefix("tel:"))
             elif name == "ADR":
                 parts = [_unescape(p) for p in _split(value, ";")]
@@ -293,16 +295,71 @@ def _shift(when: str, delta: dt.timedelta) -> str:
     return (t + delta).isoformat() + ("Z" if z else "")
 
 
+def _counted(count: int, singular: str, plural: str) -> str:
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def _calendar_person(params: dict, value: str) -> str:
+    address = re.sub(r"^mailto:", "", value, flags=re.IGNORECASE)
+    name = re.sub(r"\^([\^'nN])", lambda m: {"^": "^", "'": '"', "n": "\n"}[m[1].lower()],
+                  params.get("CN", ""))
+    if not name:
+        return f"<{address}>" if ";" in address else address
+    if any(c in name for c in ',;:"<>\\'):
+        name = f'"{quote(name)}"'
+    return f"{name} <{address}>"
+
+
+def _calendar_people_lines(prop: str, people: str) -> list[str]:
+    lines = []
+    # A semicolon separates people unless it belongs to a quoted name or an address.
+    for entry in re.findall(r'(?:[^";<]|"(?:\\.|[^"\\])*"|<[^>]*>)+', people):
+        entry = entry.strip()
+        name, bracket, address = entry.rpartition("<")
+        name = unquote(name.strip()) if bracket else ""
+        address = address.removesuffix(">").strip()
+        if not address or "\n" in address or "\r" in address:
+            continue
+        if not re.match(r"^[a-z][a-z0-9+.-]*:", address, re.IGNORECASE):
+            if "@" not in address:
+                continue  # Older tables may contain just a display name.
+            address = f"mailto:{address}"
+        param = ""
+        if name:
+            name = name.replace("^", "^^").replace('"', "^'").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "^n")
+            param = f';CN="{name}"' if any(c in name for c in ",;:") else f";CN={name}"
+        lines.append(f"{prop}{param}:{address}")
+    return lines
+
+
 def read_events(text: str) -> list[dict]:
+    tasks = len(_components(text, "VTODO"))
+    journals = len(_components(text, "VJOURNAL"))
+    if tasks or journals:
+        left = []
+        if tasks:
+            left.append(_counted(tasks, "task", "tasks"))
+        if journals:
+            left.append(_counted(journals, "journal entry", "journal entries"))
+        note(f"{' and '.join(left)} {'was' if tasks + journals == 1 else 'were'} left out: "
+             "tables hold events only")
     events = []
     for lines in _components(text, "VEVENT"):
         rec: dict = {}
         props = {}
+        attendees, categories, exclusions = [], [], []
         for name, params, value in lines:
             props.setdefault(name, (params, value))
             if name == "ATTENDEE":
-                who = params.get("CN") or value.removeprefix("mailto:").removeprefix("MAILTO:")
-                rec["Attendees"] = "; ".join(filter(None, [rec.get("Attendees", ""), who]))
+                attendees.append(_calendar_person(params, value))
+            elif name == "CATEGORIES":
+                categories.append(value)  # Keep escaped commas inside a category.
+            elif name == "EXDATE":
+                exclusions.extend((_ics_when(item, params)[0], params.get("TZID")) for item in value.split(","))
+        if attendees:
+            rec["Attendees"] = "; ".join(attendees)
+        if categories:
+            rec["Categories"] = ",".join(categories)
         if "SUMMARY" in props:
             rec["Subject"] = _unescape(props["SUMMARY"][1])
         all_day = False
@@ -311,6 +368,16 @@ def read_events(text: str) -> list[dict]:
             rec["Start"], all_day = _ics_when(value, params)
             if params.get("TZID"):
                 rec["Time zone"] = params["TZID"]
+        if exclusions:
+            dates, floating = [], []
+            event_zone = rec.get("Time zone")
+            for date, zone in exclusions:
+                if event_zone and not zone and "T" in date and not date.endswith("Z"):
+                    floating.append(date)
+                else:
+                    dates.append(f"{date}[{zone}]" if zone and zone != event_zone else date)
+            rec["Excluded dates"] = ", ".join(dates)
+            rec["Floating excluded dates"] = ", ".join(floating)
         if "DTEND" in props:
             end, _ = _ics_when(props["DTEND"][1], props["DTEND"][0])
         elif "DURATION" in props and "Start" in rec and _duration(props["DURATION"][1]):
@@ -328,17 +395,53 @@ def read_events(text: str) -> list[dict]:
                 rec[col] = _unescape(props[prop][1]) if prop not in ("RRULE",) else props[prop][1]
         if "ORGANIZER" in props:
             params, value = props["ORGANIZER"]
-            rec["Organizer"] = params.get("CN") or value.removeprefix("mailto:").removeprefix("MAILTO:")
+            rec["Organizer"] = _calendar_person(params, value)
         events.append({k: v for k, v in rec.items() if v != ""} | {"All day": rec["All day"]})
     return events
 
 
-_DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%d.%m.%Y", "%Y/%m/%d", "%d %b %Y", "%b %d, %Y")
+_DATE_FORMATS = (
+    "%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%d.%m.%Y", "%Y/%m/%d",
+    "%d %b %Y", "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%d-%b-%Y", "%d %B %Y",
+)
+_DAY_FIRST_FORMATS = (
+    "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y/%m/%d",
+    "%d %b %Y", "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%d-%b-%Y", "%d %B %Y",
+)
+_DAY_FIRST_HINT = re.compile(r"^\s*(\d{1,2})([/-])(\d{1,2})\2(\d{2}|\d{4})(?!\d)")  # Supported numeric date-order evidence; not ISO.
 _TIME_FORMATS = ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M:%S %p", "%I:%M%p")
 
 
-def _parse_when(date: str, time: str = "") -> tuple[dt.datetime | dt.date | None, bool]:
-    """(value, is_utc) from a table's date (+ time) cells."""
+def _day_order(values: list[str]) -> tuple[bool, str | None, tuple[str, str] | None]:
+    """Decide day-first from supported numeric date cells in a table.
+
+    A first number over 12 (and a valid month second) means day first; a second over 12
+    (with a valid month first) means month first. Two-digit years count only for the
+    month-first format currently parsed. A malformed pair such as 99/99/2026 cannot
+    decide the table. Returns (day_first, month_cell, ambiguous) -- the cells to quote
+    when reporting a month-first default or a table that holds both orders.
+    """
+    day, month, day_cell, month_cell, ambiguous = False, False, None, None, None
+    for value in values:
+        m = _DAY_FIRST_HINT.search(str(value))
+        if not m:
+            continue
+        a, b = int(m[1]), int(m[3])
+        if len(m[4]) == 2 and not (m[2] == "/" and 1 <= a <= 12 and 12 < b <= 31):
+            continue  # Only month-first two-digit years with slashes are currently parsed.
+        if 12 < a <= 31 and 1 <= b <= 12:
+            day, day_cell = True, str(value)
+            if month and ambiguous is None:
+                ambiguous = (str(value), month_cell)
+        elif 12 < b <= 31 and 1 <= a <= 12:
+            month, month_cell = True, str(value)
+            if day and ambiguous is None:
+                ambiguous = (day_cell, str(value))
+    return day, month_cell, ambiguous
+
+
+def _parse_when(date: str, time: str = "", formats: tuple[str, ...] = _DATE_FORMATS) -> tuple[dt.datetime | dt.date | None, bool]:
+    """(value, is_utc) from a table's date (+ time) cells, using the table's date order."""
     date, time = str(date).strip(), str(time).strip()
     if not date:
         return None, False
@@ -352,7 +455,7 @@ def _parse_when(date: str, time: str = "") -> tuple[dt.datetime | dt.date | None
             return t.date(), False
         day = t
     except ValueError:
-        day = next((dt.datetime.strptime(date, f) for f in _DATE_FORMATS if _try(date, f)), None)  # noqa: DTZ007 - floating time
+        day = next((dt.datetime.strptime(date, f) for f in formats if _try(date, f)), None)  # noqa: DTZ007 - floating time
         if day is None:
             return None, False
         if not time:
@@ -373,26 +476,68 @@ def _try(text: str, fmt: str) -> bool:
         return False
 
 
-def _ics_value(v, utc: bool) -> tuple[str, str]:
-    """(params, value) for DTSTART/DTEND."""
+def _ics_value(v, utc: bool, zone: str = "") -> tuple[str, str]:
+    """(params, value) for a date or a local/UTC date-time."""
     if isinstance(v, dt.datetime):
-        return "", v.strftime("%Y%m%dT%H%M%S") + ("Z" if utc else "")
+        params = ""
+        if zone and not utc:
+            if any(c in zone for c in '\r\n"'):
+                raise ConversionError("Invalid time zone in the calendar table")
+            params = f';TZID="{zone}"' if any(c in zone for c in ",;:") else f";TZID={zone}"
+        return params, v.strftime("%Y%m%dT%H%M%S") + ("Z" if utc else "")
     return ";VALUE=DATE", v.strftime("%Y%m%d")
+
+
+def _excluded_dates(cell: str) -> list[str]:
+    """Split the date list, keeping commas inside a bracketed time zone name."""
+    dates = []
+    start = 0
+    in_zone = False
+    for i, char in enumerate(cell):
+        if char == "[":
+            in_zone = True
+        elif char == "]":
+            in_zone = False
+        elif char == "," and not in_zone:
+            dates.append(cell[start:i])
+            start = i + 1
+    dates.append(cell[start:])
+    return dates
 
 
 def write_events(records: list[dict]) -> str:
     now = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Pure Tech//Latheport//EN", "CALSCALE:GREGORIAN"]
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Crisp Tech//Latheport//EN", "CALSCALE:GREGORIAN"]
     count = 0
+
+    def when_cell(rec: dict, *names: str) -> str:
+        cell = {_norm(k): str(v) for k, v in rec.items()}
+        return next((cell[n] for n in names if cell.get(n)), "")
+
+    date_cells = [cell for rec in records for cell in (
+        when_cell(rec, "start", "start date", "begin", "date", "dtstart"),
+        when_cell(rec, "end", "end date", "dtend"),
+    )]
+    day_first, month_cell, ambiguous = _day_order(date_cells)
+    if ambiguous:
+        raise ConversionError(
+            f"Mixed date order in the table: {ambiguous[0]!r} and {ambiguous[1]!r} disagree")
+    formats = _DAY_FIRST_FORMATS if day_first else _DATE_FORMATS
+    if not day_first and not month_cell:
+        example = next((c for c in date_cells if _DAY_FIRST_HINT.search(c)), None)
+        if example:
+            note(f"Dates like {example} were read as month/day")
+    skipped = 0
     for rec in records:
         cell = {_norm(k): str(v) for k, v in rec.items()}
 
         def pick(*names: str, cell: dict = cell) -> str:
             return next((cell[n] for n in names if cell.get(n)), "")
-        start, utc = _parse_when(pick("start", "start date", "begin", "date", "dtstart"), pick("start time"))
+        start, utc = _parse_when(pick("start", "start date", "begin", "date", "dtstart"), pick("start time"), formats)
         if start is None:
+            skipped += 1
             continue
-        end, end_utc = _parse_when(pick("end", "end date", "dtend"), pick("end time"))
+        end, end_utc = _parse_when(pick("end", "end date", "dtend"), pick("end time"), formats)
         all_day = pick("all day", "all day event").lower() in ("yes", "true", "1", "y", "x")
         if all_day or not isinstance(start, dt.datetime):
             start = start.date() if isinstance(start, dt.datetime) else start
@@ -403,9 +548,7 @@ def write_events(records: list[dict]) -> str:
         for prop, value, is_utc in (("DTSTART", start, utc), ("DTEND", end, end_utc)):
             if value is None:
                 continue
-            params, text = _ics_value(value, is_utc)
-            if tz and not params and not is_utc:
-                params = f";TZID={tz}"
+            params, text = _ics_value(value, is_utc, tz)
             lines.append(f"{prop}{params}:{text}")
         for col, prop in (("subject", "SUMMARY"), ("location", "LOCATION"), ("description", "DESCRIPTION"),
                           ("status", "STATUS")):
@@ -415,10 +558,30 @@ def write_events(records: list[dict]) -> str:
         repeat = pick("repeat", "rrule")
         if repeat.upper().startswith("FREQ="):
             lines.append(f"RRULE:{repeat}")
+        lines.extend(_calendar_people_lines("ORGANIZER", pick("organizer")))
+        lines.extend(_calendar_people_lines("ATTENDEE", pick("attendees")))
+        if categories := pick("categories"):
+            categories = re.sub(r"\r\n?|\n", lambda _: r"\n", categories)
+            lines.append(f"CATEGORIES:{categories}")
+        for dates, default_zone in ((pick("excluded dates", "exdate"), tz), (pick("floating excluded dates"), "")):
+            for entry in _excluded_dates(dates):
+                entry = entry.strip()
+                if not entry:
+                    continue
+                date, bracket, zone = entry.partition("[")
+                value, is_utc = _parse_when(date, formats=formats)
+                if value is None or (bracket and not zone.endswith("]")):
+                    raise ConversionError(f"Could not read excluded date {entry!r}")
+                zone = zone.removesuffix("]") if bracket else default_zone
+                params, text = _ics_value(value, is_utc, zone)
+                lines.append(f"EXDATE{params}:{text}")
         lines.append("END:VEVENT")
         count += 1
     if not count:
         raise ConversionError("No events found: the table needs a Start (or Start Date) column")
+    if skipped:
+        note(f"{skipped} row had no date Latheport could read and was left out" if skipped == 1
+             else f"{skipped} rows had no date Latheport could read and were left out")
     lines.append("END:VCALENDAR")
     return "\r\n".join(_fold(line) for line in lines) + "\r\n"
 

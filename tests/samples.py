@@ -16,8 +16,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from latheport import engines
-from latheport.converters import archives, documents, images, media
+from latheport import engines, paths
+from latheport.converters import archives, images, media
 from latheport.errors import ConversionError
 
 TEXT = "Latheport sample text"
@@ -628,17 +628,34 @@ def _pixport(src: Path, path: Path, fmt: str) -> Path:
     return path
 
 
+def libreoffice() -> str | None:
+    """LibreOffice's console launcher, when it is installed: only the tests use it, to make samples of the kinds
+    Latheport reads but can't write (Latheport itself no longer runs it, since 2.0)."""
+    found = shutil.which("soffice")
+    for pattern in (r"%ProgramFiles%\LibreOffice\program\soffice.exe",
+                    r"%ProgramFiles(x86)%\LibreOffice\program\soffice.exe"):
+        if not found and os.path.isfile(os.path.expandvars(pattern)):
+            found = os.path.expandvars(pattern)
+    if not found:
+        return None
+    com = Path(found).with_suffix(".com")  # waits for the conversion to finish
+    return str(com) if com.exists() else found
+
+
+def _lo_run(args: list[str], out: Path, src: Path) -> None:
+    profile = Path(paths.data_dir()) / "libreoffice-profile"  # the profile the tests always used
+    profile.mkdir(parents=True, exist_ok=True)
+    engines.run([libreoffice(), "--headless", "--norestore", "--nolockcheck", "--nodefault",
+                 f"-env:UserInstallation={profile.as_uri()}", *args, "--outdir", str(out), str(src)], timeout=300)
+
+
 def _soffice(src: Path, path: Path, filt: str) -> Path | None:
     """Ask LibreOffice to save src as path, using export filter filt ('docx', 'dotx:MS Word 2007 XML Template'...)."""
-    if not engines.available("libreoffice"):
+    if not libreoffice():
         return None
     out = path.parent / f"_lo_{path.suffix[1:]}"
     out.mkdir(exist_ok=True)
-    profile = documents._profile()
-    with documents._one_at_a_time(profile):
-        engines.run([documents._soffice(), "--headless", "--norestore", "--nolockcheck", "--nodefault",
-                     f"-env:UserInstallation={profile.as_uri()}", "--convert-to", filt,
-                     "--outdir", str(out), str(src)], timeout=300)
+    _lo_run(["--convert-to", filt], out, src)
     made = next(out.iterdir(), None)
     if made is None:
         return None
@@ -1028,15 +1045,11 @@ class Samples:
 
 def _soffice_writer(html: Path, p: Path, filt: str) -> Path | None:
     """HTML has to be opened by Writer (not Writer/Web) to be saved as a Word document."""
-    if not engines.available("libreoffice"):
+    if not libreoffice():
         return None
     out = p.parent / f"_lo_{p.suffix[1:]}"
     out.mkdir(exist_ok=True)
-    profile = documents._profile()
-    with documents._one_at_a_time(profile):
-        engines.run([documents._soffice(), "--headless", "--norestore", "--nolockcheck", "--nodefault",
-                     f"-env:UserInstallation={profile.as_uri()}", "--infilter=HTML (StarWriter)",
-                     "--convert-to", filt, "--outdir", str(out), str(html)], timeout=300)
+    _lo_run(["--infilter=HTML (StarWriter)", "--convert-to", filt], out, html)
     made = next(out.iterdir(), None)
     if made is None:
         return None

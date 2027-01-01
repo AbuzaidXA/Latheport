@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import paths
 from .errors import ConversionError
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -33,7 +34,7 @@ class Engine:
 
 
 # Engines Latheport unpacks into its own folder: per user, no installer, no admin prompt
-ENGINE_HOME = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Latheport", "engines")
+ENGINE_HOME = os.path.join(paths.data_dir(), "engines")
 
 
 ENGINES: dict[str, Engine] = {e.key: e for e in [
@@ -41,10 +42,6 @@ ENGINES: dict[str, Engine] = {e.key: e for e in [
         r"%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe",
         r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffmpeg.exe",
         r"%ProgramFiles%\ffmpeg\bin\ffmpeg.exe",
-    )),
-    Engine("libreoffice", "LibreOffice", "soffice", "TheDocumentFoundation.LibreOffice", "~350 MB", (
-        r"%ProgramFiles%\LibreOffice\program\soffice.exe",
-        r"%ProgramFiles(x86)%\LibreOffice\program\soffice.exe",
     )),
     Engine("winrar", "WinRAR", "rar", "", "", (
         r"%ProgramFiles%\WinRAR\Rar.exe",
@@ -146,6 +143,17 @@ def require(key: str) -> str:
     return exe
 
 
+def to_reelport() -> None:
+    """Tells reelport where FFmpeg is, for what it can't decode itself (DNxHR, CineForm and the like): nothing when it knows."""
+    import contextlib
+
+    import reelport
+    path = find("ffmpeg")
+    if (reelport.ffmpeg() or None) != path:
+        with contextlib.suppress(reelport.ReelportError):
+            reelport.set_ffmpeg(path)
+
+
 def refresh() -> None:
     _cache.clear()
     _reg_path.clear()
@@ -208,7 +216,29 @@ def install(key: str, log: Callable[[str], None] | None = None) -> bool:
             log(line)
     proc.wait()
     refresh()
+    if available(key):
+        remember_winget(eng.winget_id)
     return available(key)
+
+
+def remember_winget(winget_id: str, record: str | None = None) -> None:
+    """Notes a program winget installed for Latheport (%LOCALAPPDATA%\\Latheport\\winget.json), so the uninstall
+    window can offer to remove it too (a tick box, off by default: footprint.winget_programs)."""
+    import json
+    record = record or os.path.join(os.path.dirname(ENGINE_HOME), "winget.json")
+    try:
+        with open(record, encoding="utf-8") as f:
+            ids = [i for i in json.load(f) if isinstance(i, str)]
+    except (OSError, ValueError, TypeError):
+        ids = []
+    if winget_id in ids:
+        return
+    try:
+        os.makedirs(os.path.dirname(record), exist_ok=True)
+        with open(record, "w", encoding="utf-8") as f:
+            json.dump([*ids, winget_id], f)
+    except OSError:
+        pass
 
 
 def _length(seconds: float) -> str:
@@ -225,6 +255,7 @@ def run(args: list[str], timeout: float | None = None, cwd: str | None = None,
     cmd = [str(a) for a in args]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                           errors="replace", creationflags=NO_WINDOW, cwd=cwd,
+                          start_new_session=sys.platform != "win32",  # cancel._kill_group ends its children too
                           env={**os.environ, **env} if env else None,
                           stdin=subprocess.DEVNULL) as p, cancel.track(p):  # a question gets no answer, not a hang
         try:

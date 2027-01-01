@@ -33,7 +33,7 @@ def test_subtitles_in_any_encoding(tmp_path, encoding, fmt):
     encoded = tmp_path / f"encoded.{fmt}"
     _write(encoded, text, encoding)
     subs = subtitles._load(encoded, fmt)
-    assert [e.plaintext for e in subs] == ["Café déjà vu", "Étè à Noël"]
+    assert [e.text for e in subs] == ["Café déjà vu", "Étè à Noël"]
 
 
 GEOJSON = {"type": "FeatureCollection", "features": [

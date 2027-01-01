@@ -64,10 +64,15 @@ def value(key: str, name: str = ""):
         return winreg.QueryValueEx(k, name)[0]
 
 
-def test_covers_what_the_player_plays():
+def test_covers_what_the_player_plays_and_markdown():
     exts = defaults.extensions()
-    assert set(exts) == quickplay.PLAYABLE and len(exts) == 28
+    players = {e for e, kind in exts.items() if kind in ("Video", "Sound")}
+    assert players == quickplay.PLAYABLE and len(players) == 42
     assert {e for e, kind in exts.items() if kind == "Video"} == quickplay.VIDEO
+    assert {e for e, kind in exts.items() if kind == "Markdown"} == {"md", "markdown", "mdown", "mkd", "mkdn", "mdwn"}
+    assert len(exts) == 48
+    assert defaults.progid("md", "Markdown") == "Latheport.Markdown.md"
+    assert defaults.type_name("md", "Markdown") == "Markdown document"
     assert defaults.progid("mp4", "Video") == "Latheport.Video.mp4"
     assert defaults.type_name("mkv", "Video") == "Matroska video"
     assert defaults.type_name("flac", "Sound") == "FLAC audio"
@@ -79,20 +84,27 @@ def test_the_open_verb_is_the_player_not_convert(monkeypatch):
     # gui_entry.py plays a lone video or song from its first line; --convert would open the main window
     assert defaults.command() == r'"C:\Apps\Latheport\Latheport.exe" "%1"'
     assert defaults.icon() == r"C:\Apps\Latheport\Latheport.exe,0"
+    assert defaults.command("Markdown") == r'"C:\Apps\Latheport\Latheport.exe" "%1"'  # instance.py sends it on
     monkeypatch.delattr(sys, "frozen")
     assert defaults.command().endswith(' -m latheport play "%1"')
+    assert defaults.command("Markdown").endswith(' -m latheport "%1"')  # cli.py: the Markdown window
 
 
 def test_registers_reads_back_and_removes_without_a_trace(root):
     before = snapshot(root)
     exts = defaults.install()
-    assert len(exts) == 28
+    assert len(exts) == 48
     assert defaults.problems() == []
     classes = rf"{root}\Classes"
     cmd = defaults.command()
     assert value(rf"{classes}\Latheport.Video.mp4\shell\open\command") == cmd
     assert "--convert" not in cmd
     assert value(rf"{classes}\Latheport.Sound.flac") == "FLAC audio"
+    assert value(rf"{classes}\Latheport.Markdown.md\shell\open\command") == defaults.command("Markdown")
+    assert value(rf"{classes}\Latheport.Markdown.md\shell\open\command").endswith(' -m latheport "%1"')  # not play
+    assert value(rf"{classes}\Latheport.Markdown.md") == "Markdown document"
+    assert value(rf"{root}\Latheport\Capabilities\FileAssociations", ".markdown") == "Latheport.Markdown.markdown"
+    assert "Latheport.Markdown.md" in defaults._names(rf"{classes}\.md\OpenWithProgids", values=True)
     assert value(rf"{root}\RegisteredApplications", "Latheport") == rf"{root}\Latheport\Capabilities"
     assert value(rf"{root}\Latheport\Capabilities", "ApplicationName") == "Latheport"
     assert value(rf"{root}\Latheport\Capabilities\FileAssociations", ".opus") == "Latheport.Sound.opus"
@@ -136,7 +148,7 @@ def test_follows_a_moved_app_and_a_shorter_list(root, monkeypatch):
     before = snapshot(root)
     defaults.install()
     defaults.install()  # twice: the keys it made the first time are still its own to take out
-    monkeypatch.setattr(defaults, "command", lambda: r'"D:\Moved\Latheport.exe" "%1"')
+    monkeypatch.setattr(defaults, "command", lambda kind="Video": r'"D:\Moved\Latheport.exe" "%1"')
     assert defaults.outdated()
     defaults.install()
     assert not defaults.outdated() and defaults.problems() == []
@@ -148,7 +160,7 @@ def test_follows_a_moved_app_and_a_shorter_list(root, monkeypatch):
     assert not defaults._exists(rf"{root}\Classes\Latheport.Video.vob")
     assert "Latheport.Video.vob" not in defaults._names(rf"{root}\Classes\.vob\OpenWithProgids", values=True)
     assert defaults.registered_extensions() == sorted(fewer)
-    monkeypatch.setattr(defaults, "command", lambda: r'"E:\Old\Latheport.exe" "%1"')
+    monkeypatch.setattr(defaults, "command", lambda kind="Video": r'"E:\Old\Latheport.exe" "%1"')
     monkeypatch.setattr(defaults, "__version__", "0.9.0")
     assert not defaults.outdated()  # an older copy elsewhere never takes it back...
     monkeypatch.setattr(defaults, "__version__", "99.0.0")
@@ -163,7 +175,7 @@ def test_never_writes_user_choice_or_a_default(root, monkeypatch):
     monkeypatch.setattr(defaults, "_create", lambda key, *a: (writes.append((key, None)), real_create(key, *a)))
     monkeypatch.setattr(defaults, "_set", lambda key, name, *a: (writes.append((key, name)), real_set(key, name, *a)))
     defaults.install()
-    assert len(writes) > 28 * 4
+    assert len(writes) > 48 * 4
     classes = rf"{root}\Classes"
     for key, name in writes:
         assert key.startswith(root + "\\")
@@ -182,7 +194,7 @@ def test_never_writes_user_choice_or_a_default(root, monkeypatch):
 def test_cli_offers_and_removes(root, capsys):
     assert cli.main(["defaults"]) == 0
     out = capsys.readouterr().out
-    assert "28 kinds of files" in out and "Nothing was made the default" in out
+    assert "48 kinds of files" in out and "Nothing was made the default" in out and "md, markdown" in out
     assert defaults.problems() == []
     assert cli.main(["defaults", "--remove"]) == 0
     assert "no longer offered" in capsys.readouterr().out
@@ -213,6 +225,39 @@ def test_menu_offers_latheport_and_opens_windows_page(root, monkeypatch, tmp_pat
         box.undefault_btn.click()
         assert defaults.leftovers() == []
         assert not box.undefault_btn.isVisible()
+        box.close()
+    finally:
+        win.close()
+
+
+def test_settings_offer_markdown_and_nothing_is_written_without_a_yes(root, monkeypatch, tmp_path):
+    """Markdown is among what Settings offers; opening Settings, or starting Latheport, writes nothing (outdated()
+    is False with nothing registered, so the start-up refresh in gui.run leaves it); the click is the yes."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6.QtCore")
+    from PySide6 import QtCore
+
+    from latheport import gui
+    from latheport.qtdraw import app as qt_app
+    qt_app()
+    settings = QtCore.QSettings(str(tmp_path / "settings.ini"), QtCore.QSettings.IniFormat)
+    monkeypatch.setattr(gui, "QSettings", lambda *a: settings)
+    monkeypatch.setattr(defaults, "open_settings", lambda: None)
+    before = snapshot(root)
+    win = gui.Window()
+    try:
+        box = win.show_settings()
+        box.show()
+        box.refresh()
+        assert "Markdown" in box.default_note.text() and "Markdown" in box.default_btn.toolTip()
+        assert not defaults.installed() and not defaults.outdated()
+        assert differences(before, snapshot(root)) == []  # control below: a click does change it
+        box.default_btn.click()
+        assert differences(before, snapshot(root)) != []
+        assert {"md", "markdown", "mdown", "mkd", "mkdn", "mdwn"} <= set(defaults.registered_extensions())
+        box.undefault_btn.click()
+        assert differences(before, snapshot(root)) == []
         box.close()
     finally:
         win.close()

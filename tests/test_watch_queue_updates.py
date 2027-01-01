@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -280,6 +281,41 @@ def test_files_dropped_while_converting_wait_their_turn(window, tmp_path, monkey
     assert window.queue[0].state == "done"
     window.next_in_queue()
     assert started[-1].files == [b] and window.files == [b] and window.queue[1].state == "converting"
+
+
+def test_the_converters_thread_is_held_until_it_has_ended(window, tmp_path, monkeypatch):
+    """The window let go of the job when it said "done", a moment before its thread ended (it still gives back the
+    hold that keeps the PC awake). Freed in that moment, Qt ends the program; and quitting then didn't count it."""
+    import contextlib
+    import gc
+
+    from PySide6.QtWidgets import QApplication
+
+    from latheport import gui
+    real = gui.awake.hold
+
+    @contextlib.contextmanager
+    def slow(*a, **k):
+        with real(*a, **k):
+            yield
+        time.sleep(0.4)
+    monkeypatch.setattr(gui.awake, "hold", slow)
+    f = tmp_path / "a.json"
+    f.write_text('{"a": 1}', encoding="utf-8")
+    before = set(gui._THREADS)
+    window.run_job(gui.Job([f], "yaml", []))
+    end = time.monotonic() + 20
+    while window.job is not None and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.002)
+    assert window.job is None
+    gc.collect()
+    held = gui._THREADS - before
+    assert len(held) == 1 and next(iter(held)).isRunning() and gui.still_running(window)
+    while gui._THREADS - before and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.002)
+    assert not (gui._THREADS - before) and not next(iter(held)).isRunning()  # over: let go
 
 
 def test_cancel_stops_the_queue_too(window, tmp_path):

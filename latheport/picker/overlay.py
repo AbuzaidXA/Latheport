@@ -303,7 +303,7 @@ class Overlay(QObject):
 
     def refresh(self) -> None:
         if self.active and self.current is not None:
-            self.update_at(*self.current[2], timed=False)
+            self.update_at(*self.current[2], timed=self._moved_at is not None)  # a move not painted yet keeps its time
 
     def update_at(self, x: int, y: int, timed: bool = True) -> None:
         place = screens.locate(self.monitors, x, y)
@@ -318,7 +318,7 @@ class Overlay(QObject):
         c = pixels.pixel(n // 2, n // 2)
         rgb = ((c >> 16) & 255, (c >> 8) & 255, c & 255)
         self.current = (rgb, place, (x, y))
-        if not timed:
+        if not timed or cover is None:  # no cover: no paint will come
             self._moved_at = None
         for c in self.covers:
             if c is cover:

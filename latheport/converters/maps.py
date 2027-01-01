@@ -4,15 +4,17 @@ Standard library only: everything is read into one small model of waypoints and 
 import csv
 import io
 import json
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 
 from ..errors import ConversionError
 from ..losses import loss
-from ..registry import converter
+from ..registry import converter, note
 from ..safety import read_capped
 from ..textfile import decode
 
@@ -68,6 +70,20 @@ def _float(s) -> float | None:
         return None
 
 
+def _decimal(value: float) -> str:
+    """A number as plain decimal digits: no exponent, and no digit dropped or invented.
+
+    `:g` kept six significant digits, so an elevation of 1234.567 was written as 1234.57 and 0.00001234
+    as 1.234e-05, which GPX and KML readers needn't accept. repr() gives the shortest text that reads
+    back as the same number, except that it turns to an exponent where that is shorter; Decimal spells
+    those out in full.
+    """
+    text = repr(float(value))
+    if "e" in text:
+        text = format(Decimal(text), "f")
+    return text.removesuffix(".0")
+
+
 def _parse_xml(data: bytes):
     try:
         return ET.fromstring(data)
@@ -100,6 +116,18 @@ def read_gpx(data: bytes) -> Map:
     return m
 
 
+def _closed(seg: list[Point]) -> bool:
+    """Whether a ring already ends on its first corner. Coordinates only: the two ends of a ring can differ
+    in name or time and still be the same corner."""
+    first, last = seg[0], seg[-1]
+    return (first.lat, first.lon, first.ele) == (last.lat, last.lon, last.ele)
+
+
+def _ring(seg: list[Point]) -> list[Point]:
+    """A ring closed with exactly one closing position."""
+    return seg if _closed(seg) else seg + seg[:1]
+
+
 def write_gpx(m: Map) -> bytes:
     ns = "http://www.topografix.com/GPX/1/1"
     root = ET.Element("gpx", {"version": "1.1", "creator": "Latheport", "xmlns": ns})
@@ -109,7 +137,7 @@ def write_gpx(m: Map) -> bytes:
     def point(parent, tag: str, p: Point) -> None:
         el = ET.SubElement(parent, tag, {"lat": f"{p.lat:.7f}", "lon": f"{p.lon:.7f}"})
         if p.ele is not None:
-            ET.SubElement(el, "ele").text = f"{p.ele:g}"
+            ET.SubElement(el, "ele").text = _decimal(p.ele)
         if p.time:
             ET.SubElement(el, "time").text = p.time
         if p.name:
@@ -124,6 +152,8 @@ def write_gpx(m: Map) -> bytes:
             rte = ET.SubElement(root, "rte")
             if line.name:
                 ET.SubElement(rte, "name").text = line.name
+            if line.desc:  # GPX 1.1 puts name, cmt, desc in that order
+                ET.SubElement(rte, "desc").text = line.desc
             for p in (p for seg in line.segments for p in seg):
                 point(rte, "rtept", p)
         else:  # tracks, and outlines drawn as a track
@@ -144,7 +174,7 @@ def write_gpx(m: Map) -> bytes:
 
 def _kml_coords(text: str) -> list[Point]:
     pts = []
-    for tup in (text or "").split():
+    for tup in re.sub(r"\s*,\s*", ",", text or "").split():
         parts = tup.split(",")
         lon, lat = _float(parts[0]), _float(parts[1]) if len(parts) > 1 else None
         if lon is not None and lat is not None:
@@ -152,12 +182,12 @@ def _kml_coords(text: str) -> list[Point]:
     return pts
 
 
-def _kml_geometries(el, name: str, desc: str, m: Map, line: Line | None = None) -> None:
+def _kml_geometries(el, name: str, desc: str, m: Map, point_time: str, line: Line | None = None) -> None:
     for g in el:
         tag = _local(g.tag)
         if tag == "Point":
             for p in _kml_coords(_text(g, "coordinates"))[:1]:
-                p.name, p.desc = name, desc
+                p.name, p.desc, p.time = name, desc, point_time
                 m.points.append(p)
         elif tag in ("LineString", "LinearRing", "Polygon", "Track"):
             if line is None:
@@ -185,7 +215,7 @@ def _kml_geometries(el, name: str, desc: str, m: Map, line: Line | None = None) 
                                          whens[i] if i < len(whens) else ""))
                 line.segments.append(pts)
         elif tag in ("MultiGeometry", "MultiTrack"):
-            _kml_geometries(g, name, desc, m, line)
+            _kml_geometries(g, name, desc, m, point_time, line)
 
 
 def read_kml(data: bytes) -> Map:
@@ -195,7 +225,12 @@ def read_kml(data: bytes) -> Map:
     doc = next((e for e in root.iter() if _local(e.tag) in ("Document", "Folder")), root)
     m = Map(_text(doc, "name"))
     for pm in (e for e in root.iter() if _local(e.tag) == "Placemark"):
-        _kml_geometries(pm, _text(pm, "name"), _text(pm, "description"), m)
+        stamp = _child(pm, "TimeStamp")
+        span = _child(pm, "TimeSpan")
+        point_time = _text(stamp, "when") if stamp is not None else ""
+        if not point_time and span is not None:
+            point_time = _text(span, "begin")
+        _kml_geometries(pm, _text(pm, "name"), _text(pm, "description"), m, point_time)
     m.lines = [line for line in m.lines if any(line.segments)]
     return m
 
@@ -211,7 +246,19 @@ def write_kml(m: Map) -> bytes:
     ET.SubElement(ET.SubElement(style, "PolyStyle"), "color").text = "400000ff"
 
     def coords(pts: list[Point]) -> str:
-        return " ".join(f"{p.lon:.7f},{p.lat:.7f}" + (f",{p.ele:g}" if p.ele is not None else "") for p in pts)
+        return " ".join(f"{p.lon:.7f},{p.lat:.7f}" + (f",{_decimal(p.ele)}" if p.ele is not None else "")
+                        for p in pts)
+
+    def timed_track(parent, pts: list[Point]) -> None:
+        root.set("xmlns:gx", "http://www.google.com/kml/ext/2.2")
+        track = ET.SubElement(parent, "gx:Track")
+        for p in pts:
+            ET.SubElement(track, "when").text = p.time
+        for p in pts:
+            coord = f"{p.lon:.7f} {p.lat:.7f}"
+            if p.ele is not None:
+                coord += f" {_decimal(p.ele)}"
+            ET.SubElement(track, "gx:coord").text = coord
 
     def placemark(name: str, desc: str):
         pm = ET.SubElement(doc, "Placemark")
@@ -230,11 +277,16 @@ def write_kml(m: Map) -> bytes:
         pm = placemark(line.name, line.desc)
         ET.SubElement(pm, "styleUrl").text = "#line"
         segs = [s for s in line.segments if s]
-        parent = ET.SubElement(pm, "MultiGeometry") if len(segs) > 1 else pm
-        for seg in segs:
-            if line.kind == "area":
+        timed = [line.kind == "track" and all(p.time for p in seg) for seg in segs]
+        parent = pm
+        if len(segs) > 1:
+            parent = ET.SubElement(pm, "gx:MultiTrack" if all(timed) else "MultiGeometry")
+        for seg, is_timed in zip(segs, timed):
+            if is_timed:
+                timed_track(parent, seg)
+            elif line.kind == "area":
                 ring = ET.SubElement(ET.SubElement(ET.SubElement(parent, "Polygon"), "outerBoundaryIs"), "LinearRing")
-                ET.SubElement(ring, "coordinates").text = coords(seg + seg[:1] if seg[0] != seg[-1] else seg)
+                ET.SubElement(ring, "coordinates").text = coords(_ring(seg))
             else:
                 ET.SubElement(ET.SubElement(parent, "LineString"), "coordinates").text = coords(seg)
     ET.indent(root)
@@ -256,12 +308,33 @@ def read_kmz(src: Path) -> Map:
 
 # ---- GeoJSON
 
+def _gj_text(value) -> str:
+    """A GeoJSON property as text: null reads as absent, and a list or object as its JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
+# the properties the map model holds itself; the rest are reported as left out
+_GJ_HELD = frozenset({"name", "desc", "description", "time", "coordTimes", "times"})
+
+
+def _gj_left_out_note(keys: set[str]) -> str:
+    shown = sorted(keys)
+    rest = f" and {len(shown) - 5} more" if len(shown) > 5 else ""
+    return "GeoJSON properties other than name, description and time are left out: " + ", ".join(shown[:5]) + rest
+
+
 def _gj_points(coords, times=None) -> list[Point]:
     pts = []
     for i, c in enumerate(coords or []):
         if isinstance(c, (list, tuple)) and len(c) >= 2:
             pts.append(Point(float(c[1]), float(c[0]), _float(c[2]) if len(c) > 2 else None,
-                             str(times[i]) if times and i < len(times) else ""))
+                             _gj_text(times[i]) if times and i < len(times) else ""))
     return pts
 
 
@@ -277,14 +350,16 @@ def read_geojson(data: bytes) -> Map:
 
 
 def _geojson_map(obj) -> Map:
-    m = Map(obj.get("name", "") if isinstance(obj, dict) else "")
+    m = Map(_gj_text(obj.get("name")) if isinstance(obj, dict) else "")
     features = obj.get("features", []) if obj.get("type") == "FeatureCollection" else [obj]
+    left_out: set[str] = set()
     for f in features:
         if not isinstance(f, dict):
             continue
         props = (f.get("properties") or {}) if f.get("type") == "Feature" else {}
         geom = f.get("geometry") if f.get("type") == "Feature" else f
-        name, desc = str(props.get("name", "")), str(props.get("desc", props.get("description", "")))
+        name, desc = _gj_text(props.get("name")), _gj_text(props.get("desc")) or _gj_text(props.get("description"))
+        left_out |= {k for k in props if k not in _GJ_HELD}
         times = props.get("coordTimes") or props.get("times")
         geoms = geom.get("geometries", []) if geom and geom.get("type") == "GeometryCollection" else [geom]
         line = None
@@ -292,7 +367,7 @@ def _geojson_map(obj) -> Map:
             kind, c = g.get("type"), g.get("coordinates")
             if kind in ("Point", "MultiPoint"):
                 for p in _gj_points([c] if kind == "Point" else c):
-                    p.name, p.desc, p.time = name, desc, str(props.get("time", ""))
+                    p.name, p.desc, p.time = name, desc, _gj_text(props.get("time"))
                     m.points.append(p)
                 continue
             if line is None:
@@ -310,6 +385,8 @@ def _geojson_map(obj) -> Map:
                     if poly:
                         line.segments.append(_gj_points(poly[0]))  # the outer ring
     m.lines = [line for line in m.lines if any(line.segments)]
+    if left_out:
+        note(_gj_left_out_note(left_out))
     return m
 
 
@@ -327,8 +404,8 @@ def write_geojson(m: Map) -> bytes:
         props["kind"] = line.kind
         if line.kind == "area":
             geom = {"type": "MultiPolygon" if len(segs) > 1 else "Polygon",
-                    "coordinates": [[[pos(p) for p in s + s[:1]]] for s in segs] if len(segs) > 1
-                    else [[pos(p) for p in segs[0] + segs[0][:1]]]}
+                    "coordinates": [[[pos(p) for p in _ring(s)]] for s in segs] if len(segs) > 1
+                    else [[pos(p) for p in _ring(segs[0])]]}
         elif len(segs) == 1:
             geom = {"type": "LineString", "coordinates": [pos(p) for p in segs[0]]}
             if any(p.time for p in segs[0]):
@@ -338,8 +415,11 @@ def write_geojson(m: Map) -> bytes:
             if any(p.time for s in segs for p in s):
                 props["coordTimes"] = [[p.time for p in s] for s in segs]
         features.append({"type": "Feature", "properties": props, "geometry": geom})
-    return (json.dumps({"type": "FeatureCollection", "features": features}, ensure_ascii=False, indent=1)
-            + "\n").encode("utf-8")
+    fc: dict = {"type": "FeatureCollection"}
+    if m.name:
+        fc["name"] = m.name
+    fc["features"] = features
+    return (json.dumps(fc, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
 
 
 # ---- table of points
@@ -353,7 +433,8 @@ def write_csv(m: Map) -> bytes:
     for line in m.lines:
         for i, seg in enumerate(line.segments, 1):
             for p in seg:
-                w.writerow([line.kind, line.name, i, p.lat, p.lon, "" if p.ele is None else p.ele, p.time, ""])
+                w.writerow([line.kind, line.name, i, p.lat, p.lon, "" if p.ele is None else p.ele, p.time,
+                            line.desc])
     return out.getvalue().encode("utf-8")
 
 

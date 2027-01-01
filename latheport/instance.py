@@ -13,18 +13,29 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
+from . import textsize
+
 SERVER_NAME = f"Latheport-{getpass.getuser()}"
 
 # A command-line flag, and the first line of a forwarded message, saying what to do with the
-# files. Without one they're opened for converting (and one video or music file alone is played:
-# packaging/gui_entry.py), so the right-click menu says --convert outright.
+# files. Without one they're opened for converting (one video or music file alone is played:
+# packaging/gui_entry.py; Markdown files open in the Markdown window: main), so the right-click menu says
+# --convert outright.
 CONVERT_MARKER = "--convert"
 EXTRACT_MARKER = "--extract"
 VIEW_MARKER = "--view"
 EDIT_MARKER = "--edit"  # the player's Edit button: the main window with the file, then the editor
 TRAY_MARKER = "--tray"  # Start with Windows (startup.py): the notification area only, no window
+UNINSTALL_MARKER = "--uninstall"  # Windows' Installed apps (uninstall.py): the uninstall window
+QUIT_MARKER = "--quit"  # `latheport uninstall`: the open window and its icon close
+SPACE_MARKER = "--space"  # the Space window (space/window.py), with a folder to scan or none
+SOUND_MARKER = "--sound"  # the sound editor (sound/window.py), with a file to open or none
+PHOTO_MARKER = "--photo"  # the photo editor (photo/window.py), with a picture to open or none
+VIDEO_MARKER = "--video"  # the video editor (video/window.py), with a project or a file to begin with, or none
+MARKDOWN_MARKER = "--markdown"  # the Markdown window, one per file (a file already open comes to the front)
 MODES = {CONVERT_MARKER: "convert", EXTRACT_MARKER: "extract", VIEW_MARKER: "view", EDIT_MARKER: "edit",
-         TRAY_MARKER: "tray"}
+         TRAY_MARKER: "tray", UNINSTALL_MARKER: "uninstall", QUIT_MARKER: "quit", MARKDOWN_MARKER: "markdown",
+         SPACE_MARKER: "space", SOUND_MARKER: "sound", PHOTO_MARKER: "photo", VIDEO_MARKER: "video"}
 WAIT_S = 15  # how long a launch waits for the open window to answer
 
 
@@ -45,7 +56,7 @@ def forward(files: list[str], mode: str = "convert", server: str = SERVER_NAME) 
 
 
 def parse_message(data: str) -> tuple[list[Path], str]:
-    """(files, "convert" | "extract" | "view" | "edit")"""
+    """(files, "convert" | "extract" | "view" | "edit" | "markdown" | ...)"""
     lines = [ln for ln in data.splitlines() if ln.strip()]
     if lines and lines[0] in MODES:
         return [Path(p) for p in lines[1:]], MODES[lines[0]]
@@ -186,21 +197,28 @@ def main(argv: list[str] | None = None) -> int:
     """Open the window, or hand the files to the one that's open."""
     from . import _as_app
     _as_app()
-    from .migrate import at_start
-    at_start()  # ConvertAll's presets and downloads, the first time (the installed app only)
     argv = [a for a in (sys.argv[1:] if argv is None else argv) if a != "--gui"]
     argv, after_update = update_flags(argv)
-    mode = next((MODES[a] for a in argv if a in MODES), "convert")
+    mode = next((MODES[a] for a in argv if a in MODES), None)
     files = [str(Path(a).resolve()) for a in argv if a not in MODES]
+    if mode is None:  # no word for what to do (a double-click, Open with): Markdown files go to their window
+        from .mdfile import is_markdown
+        mode = "markdown" if files and all(is_markdown(f) for f in files) else "convert"
     lock = QLockFile(str(Path(tempfile.gettempdir()) / f"{SERVER_NAME}.lock"))
     deadline = time.monotonic() + WAIT_S
     while not lock.tryLock(0):  # QLockFile frees a lock its owner left behind when it crashed
-        if forward(files, mode):  # the open one may still be starting, or closing
+        if forward(files, mode, SERVER_NAME):  # the open one may still be starting, or closing
             return 0
         if time.monotonic() > deadline:
             _busy()
             return 1
         time.sleep(0.1)
+    if mode == "quit":  # nothing was open to close
+        lock.unlock()
+        return 0
+    if mode == "markdown" and files:  # its page on screen before the rest of Latheport loads (gui.run finds it)
+        from .mdwindow import open_first
+        open_first(files)
     from .gui import run
     return run(files, mode, lock, after_update)
 
@@ -223,6 +241,7 @@ def _busy() -> None:
     from PySide6.QtWidgets import QApplication
 
     from . import gui
+    textsize.follow()
     app = QApplication.instance() or QApplication(sys.argv[:1])  # a dialog needs one
     gui.apply_theme(app)
     gui.Message(None, "Latheport", "Latheport is already open but isn't answering.",

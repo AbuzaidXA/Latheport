@@ -42,17 +42,18 @@ def _ffmpeg(*args) -> None:
     subprocess.run([engines.find("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
 
-def _coded(path: Path, size=(640, 360), seconds=4, keyint=30) -> Path:
+def _coded(path: Path, size=(640, 360), seconds=4, keyint=30, codec=None) -> Path:
     """A video whose frame number is in 16 black and white blocks along its top quarter (block k white: bit k),
-    30 fps, a keyframe every `keyint` frames, 2 B-frames; no colour matrix named."""
+    30 fps, a keyframe every `keyint` frames, 2 B-frames (H.264; `codec`: other encoder options); no colour matrix
+    named."""
     w, h = size
     col, band = w // 16, h // 4
     code = (f"[1]format=gray,geq=lum='255*bitand(floor(N/pow(2\\,floor(X/{col})))\\,1)'[code];"
             f"[0][code]overlay=0:0:shortest=1,format=yuv420p[v]")
     _ffmpeg("-f", "lavfi", "-i", f"testsrc2=s={w}x{h}:r={FPS}:d={seconds}", "-f", "lavfi",
             "-i", f"color=c=black:s={w}x{band}:r={FPS}:d={seconds}", "-filter_complex", code, "-map", "[v]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-bf", "2",
-            "-x264-params", f"keyint={keyint}:min-keyint={keyint}:scenecut=0", str(path))
+            *(codec or ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-bf", "2",
+                        "-x264-params", f"keyint={keyint}:min-keyint={keyint}:scenecut=0"]), str(path))
     return path
 
 
@@ -373,21 +374,336 @@ def test_seeks_and_steps_land_on_their_frames(app, media):
 
 @needs("ffmpeg")
 @needs_reelport
+def test_vp8_plays_through_reelports_own_decoder_with_exact_seeks_and_steps(app, tmp_path, monkeypatch):
+    """VP8 (WebM) is decoded by reelport itself since M12 stage 12d: the editor takes reelport's path for it, with
+    every seek and step on its frame and the timeline's pictures from reelport. The control: with reelport's VP8
+    decoder turned off (its test switch) the same video goes to FFmpeg, as it did before."""
+    vp8 = ["-c:v", "libvpx", "-b:v", "3M", "-crf", "8", "-g", "30", "-auto-alt-ref", "0", "-an"]
+    path = _coded(tmp_path / "coded.webm", codec=vp8)
+    assert playback.probe(path)["engine"] == "reelport"
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "reelport" and not w.pb.fell_back and w.frames[0][0] == 0
+        assert "VP8" in str(w.pb.inner.stats().get("decoder")), w.pb.inner.stats().get("decoder")
+        for n in (75, 12, 101, 44, 3):
+            k = len(w.frames)
+            w.pb.seek(n / FPS)
+            got = w.after(k, n)
+            assert got and got[-1][0] == n, (n, [f[0] for f in got])
+        cur = 60
+        k = len(w.frames)
+        w.pb.seek(cur / FPS)
+        w.after(k, cur)
+        for d in (1, 1, 1, -1, -1, -1, -1):
+            k = len(w.frames)
+            w.pb.step(d)
+            got = w.after(k, cur + d)
+            assert [f[0] for f in got] == [cur + d], (cur, d, [f[0] for f in got])
+            cur += d
+        assert cur == 59
+    finally:
+        w.close()
+    pictures, who = playback.strip_pictures(path, 4.0, (640, 360))
+    assert who == "reelport" and len(pictures) == 24
+    # the control: reelport's VP8 decoder off, FFmpeg plays it
+    playback._probed.clear()
+    monkeypatch.setenv("REELPORT_TEST_VP8", "ffmpeg")
+    assert playback.probe(path)["engine"] == "ffmpeg"
+
+
+VP9 = ["-c:v", "libvpx-vp9", "-b:v", "2M", "-g", "30", "-deadline", "realtime", "-cpu-used", "8", "-an"]
+
+
+@pytest.fixture
+def no_ffmpeg_in_reelport():
+    """reelport with no FFmpeg path (as in an editor that never gave it one), put back afterwards."""
+    import reelport
+    before = reelport.ffmpeg()
+    reelport.set_ffmpeg(None)
+    yield
+    reelport.set_ffmpeg(before or None)
+
+
+@needs("ffmpeg")
+@needs_reelport
+def test_vp9_plays_through_reelports_own_decoder_with_exact_seeks_and_steps(app, tmp_path, monkeypatch):
+    """VP9 (WebM) on reelport's own decoder, asked for with its test switch (REELPORT_TEST_VP9=own, M12 stage 12f):
+    the editor takes reelport's path, the stats name reelport's VP9 decoder, every seek and step lands on its frame
+    and the timeline's pictures come from reelport. The control: REELPORT_TEST_VP9=ffmpeg sends it to FFmpeg."""
+    path = _coded(tmp_path / "coded.webm", codec=VP9)
+    monkeypatch.setenv("REELPORT_TEST_VP9", "own")
+    assert playback.probe(path)["engine"] == "reelport"
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "reelport" and not w.pb.fell_back and w.frames[0][0] == 0
+        decoder = str(w.pb.inner.stats().get("decoder"))
+        assert decoder.startswith("reelport's VP9 decoder"), decoder
+        for n in (75, 12, 101, 44, 3):
+            k = len(w.frames)
+            w.pb.seek(n / FPS)
+            got = w.after(k, n)
+            assert got and got[-1][0] == n, (n, [f[0] for f in got])
+        cur = 60
+        k = len(w.frames)
+        w.pb.seek(cur / FPS)
+        w.after(k, cur)
+        for d in (1, 1, 1, -1, -1, -1, -1):
+            k = len(w.frames)
+            w.pb.step(d)
+            got = w.after(k, cur + d)
+            assert [f[0] for f in got] == [cur + d], (cur, d, [f[0] for f in got])
+            cur += d
+        assert cur == 59
+    finally:
+        w.close()
+    pictures, who = playback.strip_pictures(path, 4.0, (640, 360))
+    assert who == "reelport" and len(pictures) == 24
+    # the control: VP9 sent to FFmpeg by the switch
+    playback._probed.clear()
+    monkeypatch.setenv("REELPORT_TEST_VP9", "ffmpeg")
+    assert playback.probe(path)["engine"] == "ffmpeg"
+
+
+@needs("ffmpeg")
+@needs_reelport
+def test_vp9_plays_on_reelports_decoder_as_the_last_resort(app, tmp_path, monkeypatch, no_ffmpeg_in_reelport):
+    """With no FFmpeg given to reelport and the graphics card's VP9 decoder left out (the test switch
+    REELPORT_TEST_VP9_NO_CARD=1), VP9 still plays in reelport, on its own decoder, as the last resort. The control:
+    with reelport's own decoder left out as well (REELPORT_TEST_VP9=gpu) reelport can't play it and the editor
+    falls back to its FFmpeg path."""
+    path = _coded(tmp_path / "coded.webm", codec=VP9)
+    monkeypatch.setenv("REELPORT_TEST_VP9_NO_CARD", "1")
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "reelport" and not w.pb.fell_back and w.frames[0][0] == 0
+        decoder = str(w.pb.inner.stats().get("decoder"))
+        assert decoder.startswith("reelport's VP9 decoder"), decoder
+        k = len(w.frames)
+        w.pb.seek(44 / FPS)
+        got = w.after(k, 44)
+        assert got and got[-1][0] == 44, [f[0] for f in got]
+    finally:
+        w.close()
+    monkeypatch.setenv("REELPORT_TEST_VP9", "gpu")
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "ffmpeg" and w.pb.fell_back, (w.pb.engine, w.pb.fell_back)
+    finally:
+        w.close()
+
+
+AV1 = ["-c:v", "libsvtav1", "-preset", "10", "-crf", "24", "-g", "30", "-an"]
+
+
+@needs("ffmpeg")
+@needs_reelport
+def test_av1_plays_through_reelports_own_decoder_with_exact_seeks_and_steps(app, tmp_path, monkeypatch):
+    """AV1 (WebM, SVT-AV1 with hidden frames) on reelport's own decoder, asked for with its test switch
+    (REELPORT_TEST_AV1=own, M12 stage 12f): the editor takes reelport's path, the stats name reelport's AV1 decoder,
+    every seek and step lands on its frame and the timeline's pictures come from reelport. The control:
+    REELPORT_TEST_AV1=ffmpeg sends it to FFmpeg."""
+    path = _coded(tmp_path / "coded.webm", codec=AV1)
+    monkeypatch.setenv("REELPORT_TEST_AV1", "own")
+    assert playback.probe(path)["engine"] == "reelport"
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "reelport" and not w.pb.fell_back and w.frames[0][0] == 0
+        decoder = str(w.pb.inner.stats().get("decoder"))
+        assert decoder.startswith("reelport's AV1 decoder"), decoder
+        for n in (75, 12, 101, 44, 3):
+            k = len(w.frames)
+            w.pb.seek(n / FPS)
+            got = w.after(k, n)
+            assert got and got[-1][0] == n, (n, [f[0] for f in got])
+        cur = 60
+        k = len(w.frames)
+        w.pb.seek(cur / FPS)
+        w.after(k, cur)
+        for d in (1, 1, 1, -1, -1, -1, -1):
+            k = len(w.frames)
+            w.pb.step(d)
+            got = w.after(k, cur + d)
+            assert [f[0] for f in got] == [cur + d], (cur, d, [f[0] for f in got])
+            cur += d
+        assert cur == 59
+    finally:
+        w.close()
+    pictures, who = playback.strip_pictures(path, 4.0, (640, 360))
+    assert who == "reelport" and len(pictures) == 24
+    # the control: AV1 sent to FFmpeg by the switch
+    playback._probed.clear()
+    monkeypatch.setenv("REELPORT_TEST_AV1", "ffmpeg")
+    assert playback.probe(path)["engine"] == "ffmpeg"
+
+
+@needs("ffmpeg")
+@needs_reelport
+def test_av1_plays_on_reelports_decoder_as_the_last_resort(app, tmp_path, monkeypatch, no_ffmpeg_in_reelport):
+    """With no FFmpeg given to reelport and the graphics card's AV1 decoder left out (the test switch
+    REELPORT_TEST_AV1_NO_CARD=1), AV1 still plays in reelport, on its own decoder, as the last resort. The control:
+    with reelport's own decoder left out as well (REELPORT_TEST_AV1=gpu) reelport can't play it and the editor
+    falls back to its FFmpeg path."""
+    path = _coded(tmp_path / "coded.webm", codec=AV1)
+    monkeypatch.setenv("REELPORT_TEST_AV1_NO_CARD", "1")
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "reelport" and not w.pb.fell_back and w.frames[0][0] == 0
+        decoder = str(w.pb.inner.stats().get("decoder"))
+        assert decoder.startswith("reelport's AV1 decoder"), decoder
+        k = len(w.frames)
+        w.pb.seek(44 / FPS)
+        got = w.after(k, 44)
+        assert got and got[-1][0] == 44, [f[0] for f in got]
+    finally:
+        w.close()
+    monkeypatch.setenv("REELPORT_TEST_AV1", "gpu")
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "ffmpeg" and w.pb.fell_back, (w.pb.engine, w.pb.fell_back)
+    finally:
+        w.close()
+
+
+HEVC = ["-c:v", "libx265", "-preset", "veryfast", "-crf", "24", "-x265-params",
+        "keyint=30:min-keyint=30:scenecut=0:bframes=3:pools=4:log-level=error", "-tag:v", "hvc1", "-an"]
+
+
+@needs("ffmpeg")
+@needs_reelport
+def test_hevc_plays_through_reelports_own_decoder_with_exact_seeks_and_steps(app, tmp_path, monkeypatch):
+    """HEVC (MP4, libx265 with B-frames) on reelport's own decoder, asked for with its test switch
+    (REELPORT_TEST_HEVC=own, M12 stage 12f): the editor takes reelport's path, the stats name reelport's HEVC decoder,
+    every seek and step lands on its frame and the timeline's pictures come from reelport. The control:
+    REELPORT_TEST_HEVC=ffmpeg sends it to FFmpeg."""
+    path = _coded(tmp_path / "coded.mp4", codec=HEVC)
+    monkeypatch.setenv("REELPORT_TEST_HEVC", "own")
+    assert playback.probe(path)["engine"] == "reelport"
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "reelport" and not w.pb.fell_back and w.frames[0][0] == 0
+        decoder = str(w.pb.inner.stats().get("decoder"))
+        assert decoder.startswith("reelport's HEVC decoder"), decoder
+        for n in (75, 12, 101, 44, 3):
+            k = len(w.frames)
+            w.pb.seek(n / FPS)
+            got = w.after(k, n)
+            assert got and got[-1][0] == n, (n, [f[0] for f in got])
+        cur = 60
+        k = len(w.frames)
+        w.pb.seek(cur / FPS)
+        w.after(k, cur)
+        for d in (1, 1, 1, -1, -1, -1, -1):
+            k = len(w.frames)
+            w.pb.step(d)
+            got = w.after(k, cur + d)
+            assert [f[0] for f in got] == [cur + d], (cur, d, [f[0] for f in got])
+            cur += d
+        assert cur == 59
+    finally:
+        w.close()
+    pictures, who = playback.strip_pictures(path, 4.0, (640, 360))
+    assert who == "reelport" and len(pictures) == 24
+    # the control: HEVC sent to FFmpeg by the switch
+    playback._probed.clear()
+    monkeypatch.setenv("REELPORT_TEST_HEVC", "ffmpeg")
+    assert playback.probe(path)["engine"] == "ffmpeg"
+
+
+@needs("ffmpeg")
+@needs_reelport
+def test_hevc_plays_on_reelports_decoder_as_the_last_resort(app, tmp_path, monkeypatch, no_ffmpeg_in_reelport):
+    """With no FFmpeg given to reelport and the graphics card's HEVC decoder left out (the test switch
+    REELPORT_TEST_HEVC_NO_CARD=1), HEVC still plays in reelport, on its own decoder, as the last resort. The control:
+    with reelport's own decoder left out as well (REELPORT_TEST_HEVC=gpu) reelport can't play it and the editor
+    falls back to its FFmpeg path."""
+    path = _coded(tmp_path / "coded.mp4", codec=HEVC)
+    monkeypatch.setenv("REELPORT_TEST_HEVC_NO_CARD", "1")
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "reelport" and not w.pb.fell_back and w.frames[0][0] == 0
+        decoder = str(w.pb.inner.stats().get("decoder"))
+        assert decoder.startswith("reelport's HEVC decoder"), decoder
+        k = len(w.frames)
+        w.pb.seek(44 / FPS)
+        got = w.after(k, 44)
+        assert got and got[-1][0] == 44, [f[0] for f in got]
+    finally:
+        w.close()
+    monkeypatch.setenv("REELPORT_TEST_HEVC", "gpu")
+    w = Watch(app, path, size=(640, 360))
+    try:
+        assert w.pb.engine == "ffmpeg" and w.pb.fell_back, (w.pb.engine, w.pb.fell_back)
+    finally:
+        w.close()
+
+
+@needs("ffmpeg")
+@needs_reelport
 def test_play_until_stops_on_that_frame_and_none_after(app, media):
     w = Watch(app, media["coded"], size=(320, 180))
     try:
         k = len(w.frames)
         w.pb.seek(10 / FPS)
-        w.after(k, 10)
-        k = len(w.frames)
+        assert w.after(k, 10)[-1][0] == 10
+        k, before, began = len(w.frames), w.pb.stats()["shown"], time.monotonic()
         w.pb.play(until=40 / FPS)
-        got = w.after(k, 40, seconds=6)
+        w.after(k, 40, seconds=20)
+        took = time.monotonic() - began
+        assert _pump(app, lambda: not w.pb.playing and not w.pb.player_playing, 10)
         _settle(app, 0.5)
         nums = [f[0] for f in w.frames[k:]]
         assert nums and nums[-1] == 40 and max(nums) == 40, nums
-        assert nums[-1] != 41  # the control
-        assert _pump(app, lambda: not w.pb.playing and not w.pb.player_playing, 3)
-        assert len(got) >= 20  # it played the frames between
+        assert nums == sorted(set(nums)), nums
+        # it played the frames between: a second of video takes a second, and the player showed frames on the way.
+        # How many reach the window is not promised: a busy PC drops late ones, a busy window takes only the newest
+        assert took >= 0.9 and w.pb.stats()["shown"] - before >= 5, (took, w.pb.stats()["shown"] - before)
+    finally:
+        w.close()
+
+
+@needs("ffmpeg")
+@needs_reelport
+@pytest.mark.parametrize("until, want", [(40, 40), (39.5, 40)])
+def test_a_stop_that_runs_past_is_brought_back(app, media, until, want):
+    """A busy PC drops late frames, the one to stop on among them, and reelport then pauses some frames further on.
+    Here it is told to pause 3 frames late: the window still ends on the right frame and never sees a later one,
+    whether until is a frame's own time or falls between two."""
+    w = Watch(app, media["coded"], size=(320, 180))
+    try:
+        pause_at, told = w.pb.player.pause_at, []
+
+        def late(seconds):
+            told.append(seconds)
+            pause_at(None if seconds is None else seconds + 3 / FPS)
+
+        w.pb.player.pause_at = late
+        k = len(w.frames)
+        w.pb.seek(10 / FPS)
+        assert w.after(k, 10)[-1][0] == 10
+        k = len(w.frames)
+        w.pb.play(until=until / FPS)
+        w.after(k, want, seconds=20)
+        assert _pump(app, lambda: not w.pb.playing and not w.pb.player_playing, 10)
+        _settle(app, 0.5)
+        nums = [f[0] for f in w.frames[k:]]
+        assert told and nums and nums[-1] == want and max(nums) == want, nums
+    finally:
+        w.close()
+
+
+@needs("ffmpeg")
+@needs_reelport
+def test_pictures_stay_right_when_the_box_shrinks(app, media):
+    """A smaller frame fits in the last size's picture, so reelport copies it there: what the window gets is still
+    the new size with its rows in place (it was the old size with two rows side by side)."""
+    w = Watch(app, media["coded"], size=(640, 360))
+    try:
+        for size, n in (((320, 180), 20), ((640, 360), 40), ((480, 270), 50), ((160, 90), 70)):
+            w.pb.set_size(*size)
+            k = len(w.frames)
+            w.pb.seek(n / FPS)
+            got = w.after(k, n, seconds=20)
+            assert got and got[-1][0] == n and (got[-1][2].width(), got[-1][2].height()) == size, (size, [f[0] for f in got])
     finally:
         w.close()
 

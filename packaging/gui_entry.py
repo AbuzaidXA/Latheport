@@ -63,6 +63,21 @@ if len(sys.argv) > 1 and sys.argv[1] == "--cli":
         code = 1
     sys.exit(code)
 
-from latheport.instance import main
+try:
+    from latheport.instance import main
 
-sys.exit(main())
+    sys.exit(main())
+except Exception:
+    # Started by an update's last step (`--updated MARKER`) and stopped before its window opened: end at once, so the
+    # launcher puts the old version back. The crash window would keep this open until the launcher takes it for started.
+    import os
+
+    mark = sys.argv[sys.argv.index("--updated") + 1:][:1] if "--updated" in sys.argv else []
+    if not mark or os.path.exists(mark[0]):
+        raise
+    import contextlib
+    import traceback
+
+    with contextlib.suppress(OSError), open(mark[0] + ".error.txt", "w", encoding="utf-8") as f:
+        traceback.print_exc(file=f)
+    os._exit(1)

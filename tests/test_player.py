@@ -69,16 +69,26 @@ def pump(app, until, timeout: float = 10.0) -> bool:
     return bool(until())
 
 
+def own_window(session):
+    """The window the player is given off Windows (or with LATHEPORT_QT_PLAYER=1): Latheport's own; None on Windows."""
+    from latheport import playerwindow
+    if not playerwindow.wanted() or session.window:
+        return None
+    host = playerwindow.VideoWindow(session)
+    host.show()
+    return host
+
+
 def open_player(app, path: Path, settings, missing_key: str = r"Software\Latheport-test\no-such-key"):
     """A Player on a hidden, muted reelport window, as gui_entry.py makes it (quickplay, then adopt)."""
-    from latheport import player
+    from latheport import player, playerwindow
     started = quickplay.start(str(path), extra_flags=quickplay.HIDDEN | quickplay.START_MUTED, key=missing_key)
     assert started is not None and not started.handed_over
     if started.handle:
         session = rp.Player.adopt(started.handle)
     else:
-        session = rp.Player(None, hidden=True, host_input=True)
-    p = player.Player(session, started.path, settings=settings, error=started.error)
+        session = rp.Player(None, hidden=True, host_input=True, host_frames=playerwindow.wanted())
+    p = player.Player(session, started.path, settings=settings, error=started.error, host=own_window(session))
     return p, session
 
 
@@ -148,9 +158,9 @@ p.finish(); p.session.close()
 
 def test_playable_by_extension():
     for name in ("a.mp4", "B.MKV", "c.webm", "d.avi", "e.ts", "f.m2ts", "g.vob", "h.flv", "i.mp3", "j.FLAC", "k.m4a",
-                 "l.opus", "m.ogg", "n.wav", "o.mka", "p.ac3"):
+                 "l.opus", "m.ogg", "n.wav", "o.mka", "p.ac3", "q.wmv", "r.dv"):  # wmv, dv: through FFmpeg
         assert quickplay.playable(name), name
-    for name in ("a.txt", "b.png", "c.pdf", "d", "e.mp4.zip", "f.wmv", "g.docx"):  # wmv: not reelport's (yet)
+    for name in ("a.txt", "b.png", "c.pdf", "d", "e.mp4.zip", "f.rm", "g.docx"):  # rm: left to the main window
         assert not quickplay.playable(name), name
 
 
@@ -231,12 +241,14 @@ def test_play_pause_seek_volume_mute_and_full_screen(app, samples, settings):
         assert session.muted == was_muted
         assert int(settings.value("player/volume")) == 40
         # full screen: F, then Esc; a double-click on the picture does it too
+        def full() -> bool:  # the window itself: reelport's, or Latheport's own
+            return p.host.isFullScreen() if p.host is not None else session.fullscreen
         p.key(player.VK_F)
-        assert pump(app, lambda: session.fullscreen and p.fullscreen)
+        assert pump(app, lambda: full() and p.fullscreen)
         p.key(player.VK_ESCAPE)
-        assert pump(app, lambda: not session.fullscreen and not p.fullscreen)
+        assert pump(app, lambda: not full() and not p.fullscreen)
         p.on_input(rp.Event(rp.EventKind.INPUT, rp.Input.DOUBLE_CLICK, 10, 10, ""))
-        assert pump(app, lambda: session.fullscreen)
+        assert pump(app, full)
         p.set_fullscreen(False)
         # Home: back to the start
         p.seek_to(1.5)
@@ -281,8 +293,14 @@ def test_keys_pressed_in_reelports_window_reach_the_controls(app, samples, setti
     player. The control: a window opened without host input sends nothing, and the player never hears it."""
     import ctypes
     from ctypes import wintypes
+
+    from latheport import playerwindow
+    if playerwindow.wanted():
+        pytest.skip("reelport has no window here (test_playerwindow.py presses the keys of Latheport's own)")
     user32 = ctypes.windll.user32
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    if any(user32.GetAsyncKeyState(k) & 0x8000 for k in (0x10, 0x11, 0x12)):  # the window reads these from the real keyboard
+        pytest.skip("Shift, Ctrl or Alt is held down on this PC, so M would mean something else")
     from latheport import player
     p, session = open_player(app, samples("mp4"), settings)
     try:
@@ -517,6 +535,12 @@ def test_convert_and_edit_hand_the_file_to_the_main_window(app, samples, setting
         p.bar.edit.click()
         assert calls[-1] == ([str(video)], "edit")
         assert pump(app, lambda: p.state == rp.State.PAUSED)  # editing does
+        menu = p.menu()
+        tools = next(a.menu() for a in menu.actions() if a.text() == "Tools")
+        entry = next(a for a in tools.actions() if a.text() == "Edit the sound…")
+        assert entry.isEnabled()
+        entry.trigger()
+        assert calls[-1] == ([str(video)], "sound")
     finally:
         close_player(app, p, session)
 
@@ -583,7 +607,7 @@ def test_the_panel_and_bar_climb_back_over_the_video(monkeypatch):
     def window(h):
         return SimpleNamespace(isVisible=lambda: True, winId=lambda: h)
 
-    me = SimpleNamespace(native=True, video=1, panel=window(2), bar=window(3))
+    me = SimpleNamespace(host=None, native=True, video=1, panel=window(2), bar=window(3))
     stack = FakeStack([3, 9, 1, 2])  # bar, someone else's window, the video, the panel behind it
     monkeypatch.setattr(player, "user32", stack)
     player.Player.restack(me)
@@ -651,8 +675,9 @@ def test_a_bar_shown_late_is_put_back_in_place(monkeypatch):
                           winId=lambda: 7)
     panel = SimpleNamespace(isVisible=lambda: True, words=True)
     idle = SimpleNamespace(start=lambda: None)
-    me = SimpleNamespace(native=True, client_rect=lambda: (0, 0, 1280, 720), sound_only=True, error="", bar=bar,
-                         panel=panel, idle=idle, bar_rect=(180, 616, 920, 84))
+    me = SimpleNamespace(host=None, native=True, placed=True, client_rect=lambda: (0, 0, 1280, 720), sound_only=True, error="", bar=bar,
+                         panel=panel, idle=idle, bar_rect=(180, 616, 920, 84), update_lift=lambda: None)
+    me.put = lambda w, rect: player.Player.put(me, w, rect)
     player.Player.show_controls(me)
     assert shown and calls == [(7, (None, 180, 616, 920, 84, 0x0014))]
     # the control: a bar that's already up isn't moved again

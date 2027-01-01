@@ -30,8 +30,8 @@ MESHPORT_READ = {"stl", "obj", "ply", "off", "glb", "gltf", "3mf", "dae", "fbx",
 NO_UNIT = {"obj", "ply", "off"}  # their size isn't checked: they name no unit (see converters/models.py)
 PAGED = {"pdf", "xps", "oxps"}
 WORDS_IN = {"pdf", "docx", "odt", "rtf", "txt", "md", "html"}  # documents bookport counts words in too
-NATIVE_ARCHIVES = {"zip", "tar", "tar.gz", "tar.bz2", "tar.xz", "7z"} | {"cbz", "cbt", "cb7"}
-PACKPORT_ARCHIVES = {"rar", "cbr", "cpio", "iso", "wim"}  # the archives Latheport writes that packport reads
+NATIVE_ARCHIVES = {"zip", "tar", "tar.gz", "tar.bz2", "tar.xz"} | {"cbz", "cbt"}
+PACKPORT_ARCHIVES = {"7z", "cb7", "rar", "cbr", "cpio", "iso", "wim"}  # the archives Latheport writes that packport reads
 
 
 class Unreadable(Exception):
@@ -260,7 +260,7 @@ def _nested(value, top: bool = False) -> bool:
 def _subtitles(path: Path, fmt: str) -> dict:
     from .converters import subtitles
     # SAMI and others clear the screen with an empty cue: only cues that show text count
-    return {"cues": len([e for e in subtitles._load(path, fmt) if not e.is_comment and e.plaintext.strip()])}
+    return {"cues": len([e for e in subtitles._load(path, fmt) if e.text.strip()])}
 
 
 def _font(path: Path, fmt: str) -> dict:
@@ -280,10 +280,6 @@ def _archive(path: Path, fmt: str) -> dict:
         import zipfile
         with zipfile.ZipFile(path) as z:
             names = [i.filename for i in z.infolist() if not i.is_dir()]
-    elif fmt in ("7z", "cb7"):
-        import py7zr
-        with py7zr.SevenZipFile(path) as z:
-            names = [i.filename for i in z.list() if not i.is_directory]
     elif fmt in PACKPORT_ARCHIVES:
         import packport
         try:
@@ -562,12 +558,12 @@ TOOLS = {
     "illustrator_to_pdf": "PDFium", "comic_to_pdf": "PDFium", "folder_to_pdf": "PDFium", "pdf_to_comic": "PDFium",
     "cad_to_mesh": "meshport",
     "dxf_render": "ezdxf", "vectors_to_dxf": "ezdxf", "font_convert": "fontTools", "split_collection": "fontTools",
-    "pysubs2_convert": "pysubs2", "srt_vtt": "Latheport", "dicom_to_image": "pydicom", "dicom_to_json": "pydicom",
+    "subs_convert": "Latheport", "srt_vtt": "Latheport", "dicom_to_image": "pydicom", "dicom_to_json": "pydicom",
     "model_convert": "meshport",
-    "markdown_to_html": "Markdown", "docx_to_html": "mammoth", "ipynb_to_html": "Markdown",
+    "markdown_to_html": "bookport", "docx_to_html": "officeport", "ipynb_to_html": "bookport",
     "book_convert": "bookport", "comic_to_book": "bookport",
 }
-DISTRIBUTIONS = {"Pillow": "pillow", "PDFium": "pypdfium2", "Qt": "PySide6", "Markdown": "markdown"}
+DISTRIBUTIONS = {"Pillow": "pillow", "PDFium": "pypdfium2", "Qt": "PySide6"}
 
 
 @functools.cache

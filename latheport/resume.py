@@ -20,7 +20,10 @@ MAX_CHARS = 64_000
 
 
 def file_key(path: str | os.PathLike) -> str:
-    return os.path.normcase(os.path.abspath(os.fspath(path)))
+    text = os.fspath(path)
+    if text[:8].lower().startswith(("http://", "https://")):
+        return text.strip()  # a web address: as it is (its size is unknown here, -1, the same each time)
+    return os.path.normcase(os.path.abspath(text))
 
 
 def _size(path: str | os.PathLike) -> int:

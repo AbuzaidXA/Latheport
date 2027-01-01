@@ -121,7 +121,7 @@ def _reelport_facts(path: Path) -> dict | None:
             facts["width"], facts["height"] = w, h
             fps = float(t.get("fps") or 0.0)
             facts["fps"] = fps if 0 < fps <= 1000 else 25.0
-            facts["playable"] = bool(t.get("playable"))
+            facts["playable"] = bool(t.get("playable")) and not t.get("ffmpeg")  # not through FFmpeg, whose path the video editor sets
         elif t.get("kind") == "sound" and not facts["audio"]:
             facts["audio"] = True
             facts["rate"] = int(t.get("rate") or 48000)
@@ -333,19 +333,17 @@ class ReelportPlayback(QObject):
     handed over, preview(QImage, seconds) for a seek's keyframe shown while the seek decodes on to its own frame
     (not the time asked for: it moves nothing), state("playing", "paused", "ended", "error"...). Every call returns
     at once. reelport keeps only the newest frame, scaled on the graphics card to the size set, and once a seek is
-    asked hands over nothing drawn for an earlier one; the window's thread takes it when the frame event fires (a
-    QWinEventNotifier), copying it straight into a new QImage (the one copy on the processor)."""
+    asked hands over nothing drawn for an earlier one; the window's thread takes it when the frame event fires
+    (playerwindow.Waiting), copying it straight into a new QImage (the one copy on the processor)."""
     frame = Signal(object, float)
     preview = Signal(object, float)
     state = Signal(str)
     _state = Signal(str)
-    _ready = Signal()
     engine = "reelport"
 
     def __init__(self, path: Path, muted: bool = False, start: float = 0.0):
         super().__init__()
-        import shiboken6
-        from PySide6.QtCore import QWinEventNotifier
+        self.path = path
         rp = _reelport()
         if rp is None:
             raise OSError("reelport isn't there")
@@ -358,13 +356,12 @@ class ReelportPlayback(QObject):
         self.playing = False
         self.ended = False
         self.until = None
+        self._frame_seconds = 0.0  # one frame's length, for a play with an until
+        self._going_back = False   # it stopped past until: on the way back to the right frame
         self._size: tuple[int, int] | None = None
-        # PySide6 takes the HANDLE as a pointer, not an int
-        self._notifier = QWinEventNotifier(shiboken6.VoidPtr(self.player.frames_event))
-        # activated(HANDLE) can't reach Python (no conversion for HANDLE): signal to signal, the argument dropped
-        self._notifier.activated.connect(self._ready)
-        self._ready.connect(self._take)
-        self._notifier.setEnabled(True)
+        from ..playerwindow import Waiting
+        self._waiting = Waiting(self.player, self)
+        self._waiting.ready.connect(self._take)
         self._state.connect(self._changed)
         self.player.on_event(self._event)   # a Python thread of the player's: queued to the window's
 
@@ -387,9 +384,35 @@ class ReelportPlayback(QObject):
             if got is None:
                 return
             if got.copied:
+                if (got.width, got.height) != (image.width(), image.height()):
+                    # the box got smaller: the frame fitted in the old size's picture, packed in rows of its own width
+                    self._size = (got.width, got.height)
+                    image = QImage(image.constBits(), got.width, got.height, got.width * 4, QImage.Format_RGB32).copy()
+                if not got.preview and self._past_until(got.pts):
+                    return
                 (self.preview if got.preview else self.frame).emit(image, got.pts)
                 return
             self._size = (got.width, got.height)   # another size (the box changed): again at that size
+
+    def _past_until(self, seconds: float) -> bool:
+        """Whether this frame is to be kept from the window because the stop went past until. reelport pauses on the
+        first frame it shows at or after until, and on a busy PC it drops late frames, that one among them (seen:
+        frame 43 for a stop at frame 40). A frame a whole frame or more past until is such a stop: seek back to
+        until, then step on if the frame there is from before it."""
+        if self.until is None:
+            return False
+        if self._going_back:
+            if seconds < self.until - 1e-3:  # until falls between two frames: the one wanted is the next
+                self.player.frame_step(1)
+                return True
+            self.until, self._going_back = None, False
+            return False
+        if seconds < self.until + self._frame_seconds - 1e-3:
+            return False
+        self._going_back = True
+        self.player.pause()  # it may not have paused yet, and a seek while playing plays on
+        self.player.seek(self.until)
+        return True
 
     def _changed(self, state: str) -> None:
         if state == "playing":
@@ -414,22 +437,24 @@ class ReelportPlayback(QObject):
         """Play on from here, pausing on the frame at until (seconds) when given (reelport's own thread stops it
         there, so a busy window can't miss it)."""
         self.playing = True
-        self.until = until
+        self.until, self._going_back = until, False
+        if until is not None:
+            self._frame_seconds = 1.0 / (probe(self.path).get("fps") or 25.0)
         self.player.pause_at(until)
         self.player.play()
 
     def pause(self) -> None:
         self.playing = False
-        self.until = None
+        self.until, self._going_back = None, False
         self.player.pause()
 
     def seek(self, seconds: float) -> None:
-        self.until = None
+        self.until, self._going_back = None, False
         self.player.seek(max(0.0, seconds))
 
     def step(self, frames: int) -> None:
         self.playing = False
-        self.until = None
+        self.until, self._going_back = None, False
         self.player.frame_step(1 if frames > 0 else -1)
 
     def set_speed(self, speed: float) -> None:
@@ -441,7 +466,7 @@ class ReelportPlayback(QObject):
         return s
 
     def close(self) -> None:
-        self._notifier.setEnabled(False)
+        self._waiting.stop()
         self.player.on_event(None)
         self.player.close()
 
@@ -583,6 +608,10 @@ def _seek(seconds: float) -> str:
     return f"{max(0.0, seconds - media.SEEK_SLACK):.6f}"
 
 
+# FFmpeg repeats a video's halved colours over 2 x 2 pixels unless told to look them up between their samples, as the player does
+SMOOTH = "flags=bicubic+accurate_rnd+full_chroma_int:in_h_chr_pos=0:in_v_chr_pos=128"
+
+
 def still(path: Path, seconds: float, look: dict, size: tuple[int, int], matrix: str = ""):
     """The frame at seconds with the look (turned, straightened, hidden, adjusted, recoloured) made by FFmpeg
     with the conversion's own filters, no bigger than STILL_LONGEST: a Pillow picture. size: the frame's own
@@ -593,7 +622,7 @@ def still(path: Path, seconds: float, look: dict, size: tuple[int, int], matrix:
     filters, w, h = media.look_filters(look, *size)
     scale = min(1.0, STILL_LONGEST / max(w, h))
     sw, sh = max(2, round(w * scale) // 2 * 2), max(2, round(h * scale) // 2 * 2)
-    graph = media._graph(colour_filters(matrix) + filters, "", f"scale={sw}:{sh}" if (sw, sh) != (w, h) else "")
+    graph = media._graph(colour_filters(matrix) + filters, "", f"scale={sw}:{sh}:{SMOOTH}")
     raw = subprocess.run([engines.require("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
                           "-protocol_whitelist", "file", "-ss", _seek(seconds), "-i", str(path),
                           "-frames:v", "1", "-vf", graph, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],

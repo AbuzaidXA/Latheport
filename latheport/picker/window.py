@@ -37,7 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import ask
 from ..chrome import Dialog
+from ..fields import Filled
 from ..theme import THEME
 from .history import CHROMACLICK, HARMONY, INDEX, SCREEN, TYPED, Pick, chromaclick_path
 
@@ -145,7 +147,9 @@ class PickerWindow(Dialog):
         row.addWidget(self.typed, 1)
         lay.addLayout(row)
 
-        grid = QGridLayout()
+        self.formats = QWidget()  # shown once there is a colour to write in them
+        grid = QGridLayout(self.formats)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(4)
         keys = list(colour.FORMATS)
@@ -161,6 +165,7 @@ class PickerWindow(Dialog):
             btn = QPushButton("⧉")
             btn.setToolTip(f"Copy the {colour.FORMATS[key]} value")
             btn.setAccessibleName(f"Copy {colour.FORMATS[key]}")
+            btn.setStyleSheet("padding: 0;")  # a button's own would leave the sign no room
             btn.setFixedWidth(34)
             btn.setEnabled(False)
             btn.clicked.connect(lambda _=False, k=key: self.copy_format(k))
@@ -171,7 +176,7 @@ class PickerWindow(Dialog):
             grid.addLayout(cell, i // 2, 0 if last_alone else i % 2, 1, 2 if last_alone else 1)
             self.values[key] = value
             self.copy_buttons[key] = btn
-        lay.addLayout(grid)
+        lay.addWidget(self.formats)
         self.status = QLabel("")
         self.status.setObjectName("muted")
         lay.addWidget(self.status)
@@ -199,7 +204,7 @@ class PickerWindow(Dialog):
         self.history_search = QLineEdit()
         self.history_search.setPlaceholderText("Search the history: a name, #code, numbers, a place")
         self.history_search.textChanged.connect(lambda _t: self.fill_history())
-        self.history_list = QListWidget()
+        self.history_list = Filled()
         self.history_list.setObjectName("queue")
         self.history_list.setIconSize(QSize(18, 18))
         self.history_list.itemClicked.connect(self._history_clicked)
@@ -304,6 +309,7 @@ class PickerWindow(Dialog):
         self.hidden_for_pick = False
         self.pick = pick
         self.swatch.set_rgb(pick.rgb if pick else None)
+        self.formats.setVisible(pick is not None)
         for key, label in self.values.items():
             label.setText(colour.format(pick.rgb, key) if pick else "–")
             self.copy_buttons[key].setEnabled(pick is not None)
@@ -403,6 +409,7 @@ class PickerWindow(Dialog):
         picks = p.history.all(self.history_search.text())
         lst = self.history_list
         lst.clear()
+        lst.hint = "Nothing in the history matches" if self.history_search.text().strip() else "The colours you pick are kept here"
         for pick in picks:
             r, g, b = pick.rgb
             item = QListWidgetItem(swatch_icon(pick.hex), f"{pick.hex}  {r}, {g}, {b}  {pick.name}\n{pick.where_text()}")
@@ -447,13 +454,9 @@ class PickerWindow(Dialog):
             self._delete(item.data(Qt.UserRole))
 
     def clear_history(self) -> None:
-        from PySide6.QtWidgets import QMessageBox
         n = self.picker.history.count()
-        box = QMessageBox(QMessageBox.Question, "Clear the history",
-                          f"Delete all {n} picks from the history? This can't be undone.",
-                          QMessageBox.Yes | QMessageBox.Cancel, self)
-        box.button(QMessageBox.Yes).setText("Delete them")
-        if box.exec() == QMessageBox.Yes:
+        if ask.choose(self, "Clear the history", f"Delete all {n} picks from the history? This can't be undone.",
+                      (("Cancel", "cancel"), ("Delete them", "delete"))) == "delete":
             self.picker.history.clear()
             self.picker.changed.emit()
             self.fill_history()
@@ -484,7 +487,7 @@ class PickerWindow(Dialog):
             lay.addStretch(1)
             return
         for title, items in colour.harmonies(self.pick.rgb):
-            label = QLabel(title.upper())
+            label = QLabel(title)
             label.setObjectName("section")
             lay.addWidget(label)
             row = QWidget()

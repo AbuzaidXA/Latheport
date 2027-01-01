@@ -5,6 +5,7 @@ Positions are checked against the frame itself: the test videos carry their fram
 blocks along the top (made here with FFmpeg), read back from reelport's snapshot of the frame on screen. Each check
 has a control that is one frame off and must fail."""
 
+import itertools
 import json
 import os
 import struct
@@ -248,13 +249,17 @@ def test_m3u_and_m3u8_read_and_write(tmp_path):
         "#EXTM3U", "#EXTINF:123,Song A", "a.mp3",  # relative to the list
         str(c),  # absolute
         "file:///" + str(b).replace("\\", "/").replace(" ", "%20"),  # a file:// address
-        "https://example.com/radio.mp3",  # a web address: not yet
+        "https://example.com/radio.mp3",  # a web address: played as it is (never fetched here)
+        "rtsp://example.com/live",  # a camera's address: played as it is (13g)
+        "mms://example.com/live",  # another kind of address: left out
         "gone.mp3",  # missing
         "notes.txt",  # not a video or song
         "inner.m3u8",  # a list in a list
     ]).encode("utf-8"))
     items, skipped = playlist.read_m3u(lst)
-    assert items == [a, c, b, b] and skipped == 3
+    assert items == [a, c, b, "https://example.com/radio.mp3", "rtsp://example.com/live", b] and skipped == 3
+    assert isinstance(items[3], playlist.Address) and items[3].name == "radio.mp3"
+    assert isinstance(items[4], playlist.Address)
     # written, then read back: the same files; inside the list's folder relative, outside in full
     out = music / "saved.m3u8"
     playlist.write_m3u(out, [a, b, c])
@@ -566,15 +571,41 @@ def test_the_ab_loop_goes_back_to_its_start_frame_at_its_end(app, media, setting
         assert p.loop_b == pytest.approx(2.5, abs=1e-6)
         assert lands(30, settle(app, session, band))  # setting B goes back to A
         monkeypatch.setattr(p, "seek_to", seek_and_note)
+        turns = [time.monotonic()]
         p.toggle()
-        assert pump(app, lambda: bool(jumps), 5)
+        assert pump(app, lambda: turns.append(time.monotonic()) or bool(jumps), 5)
         late = jumps[0] - p.loop_b
-        assert -0.003 <= late < 1 / FPS, late
+        held = max(b - a for a, b in itertools.pairwise(turns))  # how long this thread was kept from its events
+        assert -0.003 <= late < 1 / FPS, (late, held)
         got = settle(app, session, band)
         assert lands(30, got) and not lands(31, got)  # the control: one frame off fails
         p.key(player.VK_L)
         assert p.loop_a is None and p.bar.notice_text == "Loop off"
     finally:
+        close_player(app, p, session)
+
+
+@needs_reelport
+@needs("ffmpeg")
+def test_the_ab_loops_wait_is_counted_from_the_clock_not_from_the_labels_guess(app, media, settings, monkeypatch):
+    """A tick that was read late leaves the guessed time behind the clock (by a second here): the wait still left
+    before B must not carry that second."""
+    p, session = open_player(app, media.coded, settings)
+    try:
+        assert pump(app, lambda: p.state == rp.State.PLAYING)
+        session.pause()
+        assert pump(app, lambda: p.state == rp.State.PAUSED)
+        p.state = rp.State.PLAYING  # as far as the loop knows; nothing moves, so the clock is what this test says
+        p.set_loop(1.0, 2.5)
+        clock = 2.5 - 0.05
+        monkeypatch.setattr(p, "exact_position", lambda: clock)
+        p.position, p.clock_at = clock - 1.0, time.monotonic()
+        p.schedule_loop()
+        assert p.looper.interval() > 900  # the control: what the guess alone gives
+        p.check_loop()
+        assert 20 <= p.looper.interval() <= 50
+    finally:
+        p.looper.stop()
         close_player(app, p, session)
 
 
@@ -626,11 +657,21 @@ def psnr(a, b) -> float:
 
 def yuv_to_rgb(raw: bytes, w: int, h: int):
     """FFmpeg's decoded YUV 4:2:0 frame to RGB as the player converts it (BT.601 below 1280 wide, limited range,
-    each chroma sample for its 2 x 2 pixels), so the two pictures can be compared exactly."""
+    the colours looked up between their samples, which lie in line with the left one of their two pixels and between two
+    rows), so the two pictures can be compared exactly."""
     import numpy as np
     y = np.frombuffer(raw, np.uint8, w * h).reshape(h, w).astype(np.float64)
-    u = np.frombuffer(raw, np.uint8, w * h // 4, w * h).reshape(h // 2, w // 2).repeat(2, 0).repeat(2, 1)
-    v = np.frombuffer(raw, np.uint8, w * h // 4, w * h * 5 // 4).reshape(h // 2, w // 2).repeat(2, 0).repeat(2, 1)
+
+    def whole(at):
+        c = np.frombuffer(raw, np.uint8, w * h // 4, at).reshape(h // 2, w // 2).astype(np.float64)
+        p = np.pad(c, 1, "edge")
+        rows = np.repeat(c, 2, 0) * 0.75
+        rows[0::2] += 0.25 * p[:-2, 1:-1]
+        rows[1::2] += 0.25 * p[2:, 1:-1]
+        out = np.repeat(rows, 2, 1)
+        out[:, 1:-1:2] = (rows[:, :-1] + rows[:, 1:]) / 2
+        return out
+    u, v = whole(w * h), whole(w * h * 5 // 4)
     kr, kb = 0.299, 0.114
     yy, cb, cr = (y - 16) / 219, (u - 128.0) / 224, (v - 128.0) / 224
     r = yy + 2 * (1 - kr) * cr
@@ -649,6 +690,7 @@ def test_a_screenshot_is_the_frame_at_the_videos_own_size(app, media, settings, 
     from PIL import Image
 
     from latheport import player
+    from latheport.editor import playback
     p, session = open_player(app, media.coded, settings)
     p.shot_dir = tmp_path / "shots"
     try:
@@ -665,7 +707,7 @@ def test_a_screenshot_is_the_frame_at_the_videos_own_size(app, media, settings, 
                     "-pix_fmt", "yuv420p", str(raw))
             off[n] = int(np.abs(ours.astype(int) - yuv_to_rgb(raw.read_bytes(), 640, 360).astype(int)).max())
             rgb = tmp_path / f"ff{n}.png"
-            _ffmpeg("-i", str(media.coded), "-vf", rf"select=eq(n\,{n})", "-frames:v", "1", "-pix_fmt", "rgb24",
+            _ffmpeg("-i", str(media.coded), "-vf", rf"select=eq(n\,{n}),scale={playback.SMOOTH},format=rgb24", "-frames:v", "1",
                     str(rgb))
             score[n] = psnr(ours, Image.open(rgb).convert("RGB"))
         assert off[100] <= 1 and score[100] > 35, (off, score)
@@ -707,14 +749,15 @@ def test_the_mini_player_keeps_only_what_fits(app, settings):
 
 
 def test_every_key_does_what_the_list_says(app, settings, monkeypatch):
-    """Each key of player.KEYS reaches its action (recorded here), and the README lists every one."""
+    """Each key of player.KEYS reaches its action (recorded here), and docs/player.md lists every one."""
     from latheport import player
     p, _s = fake_player(app, settings)
     got = []
     for name in ("toggle", "seek_by", "change_volume", "toggle_mute", "toggle_fullscreen", "seek_to", "next_file",
                  "prev_file", "next_chapter", "prev_chapter", "show_chapter_menu", "faster", "slower", "set_speed",
                  "press_loop", "frame_step", "screenshot", "toggle_list", "toggle_mini", "open_files_dialog",
-                 "open_folder_dialog", "save_playlist"):
+                 "open_folder_dialog", "save_playlist", "next_subtitles", "set_subtitle_delay", "open_address_dialog",
+                 "paste_link", "dvd_menu", "open_disc_dialog"):
         monkeypatch.setattr(p, name, lambda *a, _n=name, **k: got.append((_n, a)))
     try:
         table = [((player.VK_RIGHT, 0), ("seek_by", (5.0,))), ((player.VK_LEFT, player.CTRL), ("seek_by", (-30.0,))),
@@ -728,10 +771,14 @@ def test_every_key_does_what_the_list_says(app, settings, monkeypatch):
                  ((player.VK_L, 0), ("press_loop", ())), ((player.VK_PERIOD, 0), ("frame_step", (1,))),
                  ((player.VK_COMMA, 0), ("frame_step", (-1,))), ((player.VK_S, 0), ("screenshot", ())),
                  ((player.VK_L, player.CTRL), ("toggle_list", ())), ((player.VK_M, player.CTRL), ("toggle_mini", ())),
+                 ((player.VK_N, player.CTRL), ("open_address_dialog", ())), ((player.VK_V, player.CTRL), ("paste_link", ())),
                  ((player.VK_O, player.CTRL), ("open_files_dialog", ())),
                  ((player.VK_O, player.CTRL | player.SHIFT), ("open_folder_dialog", ())),
                  ((player.VK_S, player.CTRL), ("save_playlist", ())), ((player.VK_PLAY_PAUSE, 0), ("toggle", ())),
-                 ((player.VK_MEDIA_NEXT, 0), ("next_file", ())), ((player.VK_MEDIA_PREV, 0), ("prev_file", ()))]
+                 ((player.VK_MEDIA_NEXT, 0), ("next_file", ())), ((player.VK_MEDIA_PREV, 0), ("prev_file", ())),
+                 ((player.VK_V, 0), ("next_subtitles", ())), ((player.VK_G, 0), ("set_subtitle_delay", (-50.0,))),
+                 ((player.VK_H, 0), ("set_subtitle_delay", (50.0,))), ((player.VK_T, 0), ("dvd_menu", (2,))),
+                 ((player.VK_D, 0), ("dvd_menu", (3,))), ((player.VK_D, player.CTRL), ("open_disc_dialog", ()))]
         for (vk, mods), want in table:
             got.clear()
             p.key(vk, mods)
@@ -742,7 +789,7 @@ def test_every_key_does_what_the_list_says(app, settings, monkeypatch):
         assert got == []
     finally:
         p.finish()
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "docs" / "player.md").read_text(encoding="utf-8")
     for keys, what in player.KEYS:
         assert f"| {keys} | {what} |" in readme, keys
 
@@ -751,10 +798,14 @@ def test_the_right_click_menu_reaches_everything(app, settings):
     p, _s = fake_player(app, settings, chapters=[(0, 1, "a"), (1, 2, "b")])
     try:
         m = p.menu()
-        texts = [a.text().split("\t")[0] for a in m.actions() if not a.isSeparator()]
-        for want in ("Play", "Next file", "Previous file", "Chapters", "Speed (1×)", "A-B loop: set the start",
-                     "One frame on", "One frame back", "Screenshot", "Playlist", "Mini player", "Full screen",
-                     "Open files…", "Play a folder…", "Open a playlist…", "Save the playlist…"):
+        rows = [a for a in m.actions() if not a.isSeparator()]
+        assert len(rows) <= 17  # there were 23
+        named = {a.text(): a.menu() for a in rows if a.menu() is not None}
+        texts = [a.text().split("\t")[0] for a in (*rows, *named["Tools"].actions(), *named["Open something else"].actions())]
+        for want in ("Play", "Next file", "Previous file", "Chapters", "Subtitles", "Speed (1×)", "A-B loop: set the start",
+                     "One frame on", "One frame back", "Pick a colour from the picture", "Edit the sound…", "Open address…", "Paste a link",
+                     "Open camera…", "Screenshot", "Playlist", "Mini player", "Full screen",
+                     "Open files…", "Play a folder…", "Open disc…", "Open a playlist…", "Save the playlist…"):
             assert want in texts, want
         p.on_input(rp.Event(rp.EventKind.INPUT, rp.Input.MENU, 5, 5, ""))
         assert p._menus and p._menus[0].isVisible()

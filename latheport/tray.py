@@ -33,6 +33,7 @@ NAME_CHARS = 60  # a longer file name or title is cut in the menu
 # Features of later milestones: their items are in the menu, hidden, until the feature exists.
 WEB_ADDRESS = False  # Open web address... (network streams, M13)
 DISC = False         # Open disc... (discs, M14)
+SPACE = sys.platform == "win32"  # Disk space... (diskport reads folders through Windows)
 PICK_COLOUR = sys.platform == "win32"  # Pick a colour (picker/ reads the screen through Windows)
 
 
@@ -79,6 +80,11 @@ def items(app, playing: dict | None) -> list:
         SEPARATOR,
         Item("Pick a colour", app.pick_colour, visible=PICK_COLOUR),
         Item(f"Watch folders… ({watching} watched)" if watching else "Watch folders…", app.watch_folders),
+        Item("Disk space…", app.open_space, visible=SPACE),
+        Item("Open editors", Menu(Item("Sound editor", app.open_sound_editor),
+                                  Item("Multitrack", app.open_multitrack),
+                                  Item("Photo editor", app.open_photo_editor),
+                                  Item("Video editor", app.open_video_editor))),
         Item("Settings…", app.open_settings),
         Item("Check for updates", app.check_updates),
         Item("About Latheport", app.about),
@@ -239,6 +245,21 @@ class TrayIcon:
 
     def watch_folders(self) -> None:
         self.later(lambda: (self.win.from_tray(), self.win.show_watch()))
+
+    def open_space(self) -> None:
+        self.later(self.win.open_space)
+
+    def open_multitrack(self) -> None:
+        self.later(self.win.open_mix)
+
+    def open_sound_editor(self) -> None:
+        self.later(self.win.open_sound)
+
+    def open_photo_editor(self) -> None:
+        self.later(self.win.open_photo)
+
+    def open_video_editor(self) -> None:
+        self.later(self.win.open_video)
 
     def open_settings(self) -> None:
         self.later(lambda: self.win.show_settings(raise_window=True))

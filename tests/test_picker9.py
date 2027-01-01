@@ -165,27 +165,50 @@ def test_shortcuts_that_would_take_a_key_from_every_program_are_refused(text):
         hotkey.parse(text)
 
 
+def pressed_f24(came, seconds):
+    """Presses F24 and hands out this thread's messages until came(message) says so."""
+    user32 = ctypes.windll.user32
+    user32.keybd_event(0x87, 0, 0, 0)
+    user32.keybd_event(0x87, 0, 2, 0)
+    msg = wintypes.MSG()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+            if came(msg.message):
+                return True
+        if came(0):
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def windows_gives_shortcuts():
+    """Whether a shortcut arrives at all just now, without Latheport: another program can be holding all of them back."""
+    user32 = ctypes.windll.user32
+    if not user32.RegisterHotKey(None, 0x77, 0x4000, 0x87):
+        return False
+    try:
+        return pressed_f24(lambda m: m == 0x0312, 1)
+    finally:
+        user32.UnregisterHotKey(None, 0x77)
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="RegisterHotKey")
 def test_chromaclick_bug_9_the_shortcut_is_windows_own_and_given_back(app):
     """ChromaClick took F6 to F12 with a keyboard hook that ran Python on every key pressed anywhere. Latheport asks
     Windows for one shortcut (RegisterHotKey): F24 pressed (injected) runs the callback; while held, nobody else can
     take it (the control), and after release it's free again."""
+    if not windows_gives_shortcuts():
+        pytest.skip("Windows gives no program its shortcuts just now (a bare RegisterHotKey got none)")
     h = hotkey.Hotkeys()
     hits = []
     try:
         hid, why = h.register("F24", lambda: hits.append(1))
         assert hid is not None and why is None
         assert hotkey.taken("F24") is True
-        user32 = ctypes.windll.user32
-        user32.keybd_event(0x87, 0, 0, 0)
-        user32.keybd_event(0x87, 0, 2, 0)
-        msg = wintypes.MSG()
-        end = time.monotonic() + 3
-        while not hits and time.monotonic() < end:
-            while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
-                user32.TranslateMessage(ctypes.byref(msg))
-                user32.DispatchMessageW(ctypes.byref(msg))
-            time.sleep(0.005)
+        pressed_f24(lambda _m: bool(hits), 3)
         assert hits == [1]
         h.unregister(hid)
         assert len(h) == 0 and hotkey.taken("F24") is False
@@ -554,6 +577,24 @@ def test_loupe_frames_are_timed(ov, app):
     assert len(ov.frame_ms) == n + 1
 
 
+def test_a_refresh_before_the_paint_keeps_the_moves_time(ov, app):
+    """The refresh of every 100 ms threw away the start of a move not painted yet, so on a busy PC its frame wasn't timed."""
+    ov.start()
+    ov.still.stop()
+    ov.covers[0].repaint()
+    n = len(ov.frame_ms)
+    ov.pointer[:] = [101, 100]
+    ov.moved()
+    ov.refresh()
+    deadline = time.monotonic() + 3
+    while len(ov.frame_ms) == n and time.monotonic() < deadline:
+        app.processEvents()
+    assert len(ov.frame_ms) == n + 1
+    ov.pointer[:] = [90000, 90000]  # on no monitor: no paint comes, and a later refresh isn't timed as this move
+    ov.moved()
+    assert ov._moved_at is None
+
+
 # ---------------------------------------------------------------- the picker: copying, the eyedropper hook
 
 @pytest.fixture
@@ -742,8 +783,8 @@ def test_the_eyedropper_keeps_the_frames_pixel(app, tmp_path, monkeypatch):
     img.setPixelColor(100, 50, QtCore.Qt.GlobalColor.green)
     notices = []
     s = QtCore.QSettings(str(tmp_path / "s.ini"), QtCore.QSettings.IniFormat)
-    fake = SimpleNamespace(drop_frame=img, path=Path("film.mkv"), settings=s, dropper=None, last_pick=None,
-                           client_rect=lambda: (500, 500, 640, 480), exact_position=lambda: 12.5,
+    fake = SimpleNamespace(drop_frame=img, drop_shape=(320, 240), path=Path("film.mkv"), settings=s, dropper=None,
+                           last_pick=None, client_rect=lambda: (500, 500, 640, 480), exact_position=lambda: 12.5,
                            notice=notices.append)
     fake.dropper_pixel = lambda cx, cy: player.Player.dropper_pixel(fake, cx, cy)
     fake.stop_dropper = lambda: player.Player.stop_dropper(fake)

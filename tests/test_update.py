@@ -43,6 +43,7 @@ class Server:
     def __init__(self, zip_bytes: bytes = APP_ZIP, served: bytes | None = None, digest: str | None = None,
                  url: str | None = None, version: str = "9.0.0"):
         self.zip, self.served, self.version = zip_bytes, zip_bytes if served is None else served, version
+        self.repo = "https://github.com/puretechteam/Latheport"
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -69,7 +70,7 @@ class Server:
 
     def answer(self) -> dict:
         v = self.version
-        return {"tag_name": f"v{v}", "html_url": f"https://github.com/puretechteam/Latheport/releases/tag/v{v}",
+        return {"tag_name": f"v{v}", "html_url": f"{self.repo}/releases/tag/v{v}",
                 "assets": [{"name": f"Latheport-{v}-windows.zip", "size": len(self.zip), "digest": self.digest,
                             "browser_download_url": self.url}]}
 
@@ -117,8 +118,51 @@ def test_a_zip_without_a_checksum_or_from_elsewhere_isnt_offered(monkeypatch, di
 
 def test_the_real_downloads_are_accepted_from_github_only():
     assert updates._download_ok("https://github.com/puretechteam/Latheport/releases/download/v1.5.0/x.zip", updates.URL)
+    assert updates._download_ok("https://github.com/crisptech/Latheport/releases/download/v1.5.3/x.zip", updates.URL)
     assert not updates._download_ok("https://github.com/puretechteam/Latheport.evil/releases/download/x.zip", updates.URL)
+    assert not updates._download_ok("https://github.com/crisptech/Latheport.evil/releases/download/x.zip", updates.URL)
+    assert not updates._download_ok("https://github.com/someone/Latheport/releases/download/v9/x.zip", updates.URL)
     assert not updates._download_ok("http://127.0.0.1:9/x.zip", updates.URL)  # a local server only in the tests
+
+
+# ---- the move from puretechteam to crisptech
+
+def test_the_new_home_is_asked_first_and_the_old_one_after_it():
+    assert updates.URLS == ("https://api.github.com/repos/crisptech/Latheport/releases/latest",
+                            "https://api.github.com/repos/puretechteam/Latheport/releases/latest")
+
+
+@pytest.mark.parametrize("repo, offered", [("https://github.com/crisptech/Latheport", True),
+                                           ("https://github.com/puretechteam/Latheport", True),
+                                           ("https://github.com/someone/Latheport", False),
+                                           ("https://github.com/crisptech.evil/Latheport", False)])
+def test_a_release_from_either_owner_is_taken_and_no_other(monkeypatch, repo, offered):
+    s = Server()
+    s.repo = repo
+    monkeypatch.setenv("LATHEPORT_UPDATE_URL", s.base + "/latest")
+    try:
+        r = updates.release()
+        assert (r is not None and r.page == f"{repo}/releases/tag/v9.0.0") == offered
+    finally:
+        s.close()
+
+
+def test_when_the_new_home_isnt_there_the_old_one_answers(monkeypatch):
+    # before the move, crisptech/Latheport answers 404 (and a refused connection likewise): the next one is asked
+    old, new = Server(version="9.0.0"), Server(version="9.1.0")
+    monkeypatch.delenv("LATHEPORT_UPDATE_URL", raising=False)
+    try:
+        monkeypatch.setattr(updates, "URLS", (new.base + "/gone", "http://127.0.0.1:9/latest", old.base + "/latest"))
+        assert updates.release().version == "9.0.0"
+        # after the move the new home answers first, and the old one isn't asked
+        monkeypatch.setattr(updates, "URLS", (new.base + "/latest", old.base + "/latest"))
+        assert updates.release().version == "9.1.0"
+        # neither there: no release, no error
+        monkeypatch.setattr(updates, "URLS", (new.base + "/gone", old.base + "/gone"))
+        assert updates.release() is None
+    finally:
+        old.close()
+        new.close()
 
 
 # ---- download and unpack
@@ -221,6 +265,35 @@ def _pump(qapp, until, seconds=20.0):
             return True
         time.sleep(0.02)
     return False
+
+
+def test_a_closed_window_goes_with_its_last_reference_never_on_a_download_thread(qapp, tmp_path, monkeypatch):
+    """A frameless window held by nothing is freed there and then, on Qt's thread. Its title bar's mover held it back,
+    so it waited in a cycle for Python's collector, which runs on whichever thread allocates next: Update now's
+    download thread freed the last test's window there, and the full suite ended in an access violation."""
+    import gc
+    import weakref
+
+    from PySide6 import QtCore
+
+    from latheport import chrome, gui
+    from latheport.theme import THEME
+    settings = QtCore.QSettings(str(tmp_path / "settings.ini"), QtCore.QSettings.IniFormat)
+    monkeypatch.setattr(gui, "QSettings", lambda *a: settings)
+    monkeypatch.setenv("LATHEPORT_PRESETS", str(tmp_path / "presets.json"))
+    gc.collect()
+    gc.disable()  # only reference counting may free them here
+    try:
+        made = [gui.Window(), chrome.Dialog(None, "Dialog", THEME)]
+        for w in made:
+            w.show()
+            qapp.processEvents()
+            w.close()
+        refs = [weakref.ref(w) for w in made]
+        del made, w
+        assert [r() is None for r in refs] == [True, True]
+    finally:
+        gc.enable()
 
 
 def test_from_source_the_banner_shows_the_page_only(window, server):
@@ -476,3 +549,23 @@ def test_the_launcher_leaves_a_folder_of_the_users_own_alone(built, tmp_path):
     assert (app / "version.txt").read_text(encoding="utf-8") == "1.5.0" and new.exists()
     time.sleep(1.5)  # the old copy, started again, logs how
     assert "--update-failed 9.0.0" in (app / "started.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_a_new_version_that_cant_start_ends_so_the_old_one_comes_back(tmp_path, opened):
+    """PyInstaller shows a crash as a window: the launcher took the program behind it for started, and after two
+    minutes removed the version that worked."""
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    mark = tmp_path / "started"
+    if opened:
+        mark.write_text("ok", encoding="utf-8")  # its window was there: a crash is shown as any other
+    code = ("import sys, runpy\nfrom latheport import instance\ndef main(): raise RuntimeError('no such part')\ninstance.main = main\n"
+            f"sys.argv = ['Latheport.exe', '--updated', {str(mark)!r}]\n"
+            "sys.excepthook = lambda *a: print('CRASH WINDOW')\n"
+            f"runpy.run_path({str(root / 'packaging' / 'gui_entry.py')!r}, run_name='__main__')\n")
+    p = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60, check=False)
+    assert p.returncode == 1 and ("CRASH WINDOW" in p.stdout) is opened, p.stdout + p.stderr
+    note = tmp_path / "started.error.txt"
+    assert note.exists() is not opened and (opened or "no such part" in note.read_text(encoding="utf-8"))

@@ -2,10 +2,12 @@
 evening out loudness, joining several files into one, and effects (turned, cropped, recoloured,
 text and a watermark, faster, slower or backwards)."""
 
+import contextlib
 import json
 import math
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .. import engines, options, overlay
@@ -155,7 +157,8 @@ def probe(src: Path, quick: bool = False) -> dict:
     """duration (s), width, height, fps, audio (bool) and rate (Hz) of a sound or video file, and for a video the
     matrix FFmpeg must be told to read its colours with ("matrix": guessed_matrix) and whether its pictures are
     stored as RGB ("rgb": a GIF, PNG in MOV, raw BGR in AVI...), and "colours": the matrix its YUV was made with
-    ("own": own_matrix), whether it names one, and whether its size as stored is HD ("hd": hd_colours).
+    ("own": own_matrix), whether it names one, and whether its size as stored is HD ("hd": hd_colours). Not with
+    quick: "channels" of its sound, and "late": how long after the file's start the sound starts (s), where known.
     Asked of ffprobe (about 40 ms). quick: reelport answers when it reads every fact (a tenth of a millisecond;
     reelport_streams), else ffprobe; its duration and fps can differ from ffprobe's in the last digits, so only a
     caller that times nothing passes it."""
@@ -168,7 +171,7 @@ def probe(src: Path, quick: bool = False) -> dict:
         engines.require("ffmpeg")
         raise ConversionError("FFmpeg's ffprobe is missing: reinstall FFmpeg")
     out = subprocess.run([exe, "-v", "error", "-protocol_whitelist", "file", "-show_entries",
-                          ("format=duration:stream=codec_type,width,height,avg_frame_rate,sample_rate,disposition"
+                          ("format=duration,start_time:stream=codec_type,width,height,avg_frame_rate,sample_rate,channels,start_time,disposition"
                            ",color_space,pix_fmt:stream_side_data=rotation"),
                           "-of", "json", str(src)], capture_output=True, text=True, encoding="utf-8", errors="replace",
                          check=False, timeout=60, creationflags=engines.NO_WINDOW, stdin=subprocess.DEVNULL)
@@ -178,7 +181,12 @@ def probe(src: Path, quick: bool = False) -> dict:
         duration = float(info["format"]["duration"])
     except (KeyError, TypeError, ValueError):
         duration = 0.0
-    return _facts(duration, streams)
+    facts = _facts(duration, streams)
+    sound = next((st for st in streams if st.get("codec_type") == "audio"), {})
+    facts["channels"] = int(sound.get("channels") or 0)
+    with contextlib.suppress(KeyError, TypeError, ValueError):  # how long after the file's start the sound starts
+        facts["late"] = max(0.0, float(sound["start_time"]) - float(info["format"]["start_time"]))
+    return facts
 
 
 def reelport_streams(src: Path) -> tuple[float, list[dict]] | None:
@@ -193,6 +201,8 @@ def reelport_streams(src: Path) -> tuple[float, list[dict]] | None:
         return None
     streams = []
     for t in m.get("tracks", []):
+        if t.get("ffmpeg"):  # reelport was told of FFmpeg (engines.to_reelport) and asked it
+            return None
         if t.get("kind") == "video":
             if not (t.get("width") and t.get("height") and t.get("pix_fmt") and t.get("color_space")):
                 return None
@@ -823,6 +833,40 @@ def reversed_copy(src: Path, info: dict, before: list[str], cut: list[str], work
     return out, probe(out)
 
 
+def racked(src: Path, work: Path) -> Path:
+    """src with its sound through the sound editor's rack named in Effects, as a file in work that times the same:
+    the picture copied, the sound as 32-bit float from where it started, the tags kept. src itself when it has no
+    sound."""
+    from ..cancel import check
+    from ..sound import model, presets
+    rack = presets.find(option("rack"), presets.store())
+    if rack is None:
+        raise ConversionError(f"The effects {option('rack')} can't be read: keep them again in the sound editor")
+    info = probe(src)
+    if not info["audio"]:
+        return src
+    work = Path(tempfile.mkdtemp(prefix="latheport-rack-", dir=work))
+    rate, ch = info["rate"], info.get("channels") or 2
+    raw = ["-ar", str(rate), "-ac", str(ch), "-c:a", "pcm_f32le", "-f", "f32le"]
+    heard = work / "heard.f32"
+    ffmpeg(src, heard, ["-vn", "-af", "aresample=async=1", *raw])  # silence where the sound has a gap
+    take = work / "take.f32"
+    if not model.through(heard, rate, ch, rack, take, check):
+        return src
+    heard.unlink(missing_ok=True)
+    note(f"Its sound goes through the effects {option('rack')}")
+    # MOV keeps a MOV or MP4's own times and turn, Matroska takes every other picture
+    picture = "width" in info  # kept for sound too: a cut is counted from the picture's start
+    mov = src.suffix.lower() in (".mp4", ".m4v", ".mov", ".3gp")
+    out = work / ("racked.mka" if not picture else "racked.mov" if mov else "racked.mkv")
+    exe = engines.require("ffmpeg")
+    engines.run([exe, "-hide_banner", "-nostdin", "-y", "-protocol_whitelist", "file", "-i", str(src),
+                 "-itsoffset", f"{info.get('late', 0.0):.6f}", "-f", "f32le", "-ar", str(rate), "-ac", str(ch), "-i", str(take),
+                 *(["-map", "0:v:0"] if picture else []), "-map", "1:a", "-map_metadata", "0", "-c", "copy", str(out)])
+    take.unlink(missing_ok=True)
+    return out
+
+
 def effect_notes(opts: dict, video: bool, sound: bool = True) -> list:
     out = []
     if video:
@@ -866,7 +910,7 @@ def _audio_notes(src: str, dst: str, opts: dict) -> list:
     return out + effect_notes(opts, video=False)
 
 
-SOUND_SETTINGS = ("start", "end", "loudness")
+SOUND_SETTINGS = ("start", "end", "rack", "loudness")
 SIZED_AUDIO = LOSSY_AUDIO - {"m4r", "amr"}  # a ringtone and phone sound have their own fixed size
 
 
@@ -881,6 +925,8 @@ def _audio_settings(src: str, dst: str) -> tuple:
 @converter(inputs=AUDIO_IN | VIDEO_IN, outputs={"mka"}, engine="ffmpeg", notes=_audio_notes, options=_audio_settings,
            same=True, terminal=True)
 def to_audio(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
+    if option("rack"):
+        src = racked(src, dst.parent)
     args = _rate_it_takes(audio_args(dst_fmt), src)
     if not (option("start") or option("end") or option("loudness") or option("target_size") or option("speed")
             or option("reverse")):
@@ -943,38 +989,35 @@ def speech_subtitles(src: Path, info: dict, work: Path, dst_fmt: str) -> tuple[s
         raise ConversionError("Speech played backwards can't be written down: turn Backwards off, or the subtitles")
     if not info.get("audio"):
         raise ConversionError(f"{src.name} has no sound to write down")
-    import pysubs2
-
+    from .. import subwrite
     from ..smart import need
     from .smart import cues, heard
     need("speech")
     start, length = _span(info) if (option("start") or option("end")) else (0.0, info["duration"] or 1e9)
     speed = _speed()
-    subs = pysubs2.SSAFile()
+    kept = []
     for a, b, text in cues(heard(src)):
         a, b = max(a, start), min(b, start + length)
         if b - a > 0.05:
-            subs.append(pysubs2.SSAEvent(start=round((a - start) / speed * 1000), end=round((b - start) / speed * 1000),
-                                         text=text.replace("\n", "\\N")))
-    if not subs:
+            kept.append(((a - start) / speed, (b - start) / speed, text))
+    if not kept:
         note("Nothing is said in the part kept: no subtitles added")
         return None
+    subs = subwrite.from_cues(kept)
     note(f"{len(subs)} subtitle{'s' if len(subs) != 1 else ''} of what's said "
          + ("burned in" if how == "burn" else "added as a track"))
     if how == "track":
         path = work / "speech.srt"
-        subs.save(str(path), encoding="utf-8", format_="srt")
+        subwrite.save(subs, path, "srt")
         return how, path
     w, h = info["width"], info["height"]
-    subs.info.update(PlayResX=str(w), PlayResY=str(h), ScaledBorderAndShadow="yes")
-    style = subs.styles["Default"]
-    style.fontname, style.fontsize = SUB_FONT, max(8, round(h * SUB_SIZE))
-    style.primarycolor, style.outlinecolor = pysubs2.Color(255, 255, 255), pysubs2.Color(0, 0, 0)
-    style.outline, style.shadow = max(1.0, h / 300), 0
-    style.marginv, style.marginl, style.marginr = round(h * 0.05), round(w * 0.05), round(w * 0.05)
-    style.alignment = pysubs2.Alignment.BOTTOM_CENTER
+    subs.set_info("PlayResX", w)
+    subs.set_info("PlayResY", h)
+    subs.style(font=SUB_FONT, size=max(8, round(h * SUB_SIZE)), primary=subwrite.bgr(255, 255, 255),
+               outline_colour=subwrite.bgr(0, 0, 0), outline=max(1.0, h / 300), shadow=0, margin_v=round(h * 0.05),
+               margin_l=round(w * 0.05), margin_r=round(w * 0.05), alignment=2)
     path = work / "speech.ass"
-    subs.save(str(path), encoding="utf-8", format_="ass")
+    subwrite.save(subs, path, "ass")
     return how, path
 
 
@@ -1010,6 +1053,8 @@ def to_video(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
     args = video_args(dst_fmt)
     plain = not (option("start") or option("end") or option("loudness") or option("target_size") or _effects_set()
                  or option("speech_subs"))
+    if option("rack") and src_fmt != "gif":
+        src = racked(src, dst.parent)
     # the plain path times nothing: reelport's probe (a tenth of a millisecond) when it reads every fact it needs
     info = probe(src, quick=plain and src_fmt != "gif")
     if src_fmt != "gif":
@@ -1072,13 +1117,15 @@ def to_gif(src: Path, dst: Path, src_fmt: str, dst_fmt: str) -> None:
 def _animation(src: Path, dst: Path, args: list[str], webp: bool = False) -> None:
     """A video into an animated GIF or WebP, cut and with the effects asked for. Its colours are read as players
     show them (untagged HD as BT.709: matrix_filters). A WebP keeps the picture in YUV, which its readers take as
-    BT.601 whatever the video was (FFmpeg hands libwebp a named BT.709 as it is), so every video is put into BT.601
-    for it."""
+    BT.601 whatever the video was (FFmpeg hands libwebp a named BT.709 as it is), so libwebp is given RGB and makes
+    its own YUV."""
     info = probe(src)
     matrix = info.get("matrix", "")
     if webp:
         args = list(args)
-        args[args.index("-vf") + 1] += ",scale=out_color_matrix=bt601:out_range=tv"
+        # libwebp is given RGB, with the video's halved colours looked up where they lie (in line with the left pixel):
+        # it halves them again its own way, the way its readers take them back
+        args[args.index("-vf") + 1] += ",scale=flags=bicubic+accurate_rnd+full_chroma_int:in_h_chr_pos=0:in_v_chr_pos=128,format=bgra"
     if not (option("start") or option("end") or _effects_set()):
         ffmpeg(src, dst, _with_filters(args, matrix_filters(matrix)))
         return
@@ -1120,8 +1167,10 @@ def join(srcs: list[Path], dst: Path, dst_fmt: str) -> float:
     Each video's colours are read as players read them (matrix_filters) and put into the YUV players will read
     the result with at its size (yuv_matrix), which it names: an SD video joined to an HD one, or an RGB-coded one,
     keeps its colours. Returns the length the result should have."""
-    infos = [probe(s) for s in srcs]
     video = dst_fmt in VIDEO
+    if option("rack"):
+        srcs = [racked(s, dst.parent) for s in srcs]
+    infos = [probe(s) for s in srcs]
     if video and not all("width" in i for i in infos):
         raise ConversionError("Only videos can be joined into a video: one of these is sound only")
     first = next((i for i in infos if "width" in i), {})

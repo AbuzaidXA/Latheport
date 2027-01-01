@@ -34,6 +34,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -52,6 +53,9 @@ FILES = {"h264-1080p30": WORK / "corpus" / "h264-1080p30.mp4", "hevc-2160p60": W
          "mp3-cover": STAGE / "media" / "song-cover.mp3"}
 COLD = STAGE / "cold"
 user32 = ctypes.WinDLL("user32")
+user32.GetWindow.restype = wintypes.HWND
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.IsWindow.argtypes = [wintypes.HWND]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 WM_CLOSE = 0x0010
 TOPMOST_FLAGS = 0x0001 | 0x0002 | 0x0010 | 0x0040  # NOSIZE, NOMOVE, NOACTIVATE, SHOWWINDOW
@@ -85,6 +89,13 @@ class Backdrop:
 
     def raise_(self) -> None:
         user32.SetWindowPos(self.hwnd, wintypes.HWND(-1), 0, 0, 0, 0, TOPMOST_FLAGS)
+
+    def over(self, hwnd) -> bool:
+        """Whether the backdrop lies above hwnd."""
+        while hwnd := user32.GetWindow(hwnd, 3):  # GW_HWNDPREV: the next one up
+            if hwnd == self.hwnd:
+                return True
+        return False
 
     def close(self) -> None:
         self.proc.kill()  # the process started here, by its own handle
@@ -139,6 +150,7 @@ class Latheport(players.Reelport):
         self.trace_path = logs / f"trace-{os.getpid()}-{time.perf_counter_ns()}.txt"
         env = dict(os.environ, REELPORT_TRACE=str(self.trace_path))
         env.pop("PYTHONPATH", None)
+        self.closing, self.raised_again, self.began = False, [], time.perf_counter()
         self.proc, self.job = players.start([str(exe or self.exe), str(self.path)], stdin=subprocess.DEVNULL,
                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
                                             cwd=str(WORK))
@@ -151,7 +163,17 @@ class Latheport(players.Reelport):
         if rect and not self.raised:
             self.raised = True
             topmost(self.hwnd)
+            threading.Thread(target=self._keep_up, args=(self.hwnd,), daemon=True).start()
         return rect
+
+    def _keep_up(self, hwnd) -> None:
+        """The backdrop came back over a window raised while it was still opening: a warm start then played for 15 s
+        behind it, "no picture". The window is raised again within 2 ms (never the backdrop), and it is noted."""
+        while not self.closing and user32.IsWindow(hwnd):
+            if BACKDROP is not None and BACKDROP.over(hwnd):
+                topmost(hwnd)
+                self.raised_again.append(round((time.perf_counter() - self.began) * 1000, 1))
+            time.sleep(0.002)
 
     def song_rect(self, timeout: float = 10.0):
         rect = self.video_rect(timeout)
@@ -164,6 +186,7 @@ class Latheport(players.Reelport):
         return bool(bars) and self.moment("controls shown") is not None
 
     def close(self) -> None:
+        self.closing = True
         if self.alive():
             hwnds = [h for h in windows_of(set(self.pids())) if players._class(h) == RP_CLASS] or (
                 [self.hwnd] if self.hwnd else [])
@@ -256,6 +279,7 @@ def once(cls, path: Path, song: bool, exe: Path | None = None) -> dict:
         if controls is None:
             out["error"] = "no controls in 15 s"
         if isinstance(p, Latheport):
+            out["raised_again_ms"] = p.raised_again
             out["trace"] = {n: ms for ms, n in p.trace() if n in ("window shown", "first present returned",
                                                                     "Qt attached", "controls shown")}
         return out
