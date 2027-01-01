@@ -57,6 +57,8 @@ def test_link_and_reminder_survive_the_round_trip(tmp_path, fmt):
     ("TRIGGER:-PT1H30M", 90), ("TRIGGER;RELATED=START:-P1D", 1440), ("TRIGGER;VALUE=DURATION:-P1W", 10080),
     ("TRIGGER:-P0DT0H10M0S", 10), ("TRIGGER:-PT120S", 2), ("TRIGGER:PT0S", 0),
 ])
+
+
 def test_times_before_the_start_become_minutes(trigger, minutes):
     (event, _), found = _noted(contacts.read_events, _calendar(*_alarm(trigger)))
     assert event["Reminder"] == minutes and not found
@@ -70,6 +72,8 @@ def test_times_before_the_start_become_minutes(trigger, minutes):
     _alarm("TRIGGER:PT15M"), _alarm("TRIGGER:-PT90S"), _alarm(f"TRIGGER:-P{'9' * 20}W"), _alarm("TRIGGER:soon"),
     _alarm("TRIGGER:-PT15M", "REPEAT:2", "DURATION:PT5M"), _alarm(action="AUDIO"), _alarm(action="EMAIL"),
 ])
+
+
 def test_a_reminder_the_table_cannot_hold_is_counted(alarm):
     (event, _), found = _noted(contacts.read_events, _calendar(*alarm))
     assert "Reminder" not in event
