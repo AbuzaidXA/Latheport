@@ -1019,6 +1019,7 @@ def test_only_the_hdr_preset_is_hdr_and_it_is_ten_bit():
     assert not any(p.hdr for p in ex.PRESETS if p.video != "hevc")
 
 
+@pytest.mark.graphics_card
 def test_a_ten_bit_gif_is_fed_as_ordinary_bytes_and_a_ten_bit_file_as_half_floats(tmp_path, monkeypatch):
     import subprocess
     from dataclasses import replace as swap

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import paths
+from .safety import is_junction
 
 APP = "Latheport"
 APP_ID = "Latheport.Latheport"  # the AppUserModelID (tray.APP_ID)
@@ -214,7 +215,8 @@ def size_of(p: Path) -> int:
         if p.is_symlink() or p.is_file():
             return p.lstat().st_size
         total = 0
-        for dirpath, _dirs, files in os.walk(p):
+        for dirpath, dirs, files in os.walk(p):
+            dirs[:] = [d for d in dirs if not is_junction(os.path.join(dirpath, d))]  # Python 3.11 walks into them
             for f in files:
                 try:
                     total += os.lstat(os.path.join(dirpath, f)).st_size

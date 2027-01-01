@@ -493,10 +493,14 @@ def test_vp9_plays_on_reelports_decoder_as_the_last_resort(app, tmp_path, monkey
 
 
 AV1 = ["-c:v", "libsvtav1", "-preset", "10", "-crf", "24", "-g", "30", "-an"]
+needs_svt = pytest.mark.skipif(not engines.find("ffmpeg") or "libsvtav1" not in subprocess.run(
+    [engines.find("ffmpeg"), "-hide_banner", "-encoders"], capture_output=True, text=True, check=False).stdout,
+    reason="this FFmpeg can't make AV1 with SVT (Chocolatey's can't)")
 
 
 @needs("ffmpeg")
 @needs_reelport
+@needs_svt
 def test_av1_plays_through_reelports_own_decoder_with_exact_seeks_and_steps(app, tmp_path, monkeypatch):
     """AV1 (WebM, SVT-AV1 with hidden frames) on reelport's own decoder, asked for with its test switch
     (REELPORT_TEST_AV1=own, M12 stage 12f): the editor takes reelport's path, the stats name reelport's AV1 decoder,
@@ -538,6 +542,7 @@ def test_av1_plays_through_reelports_own_decoder_with_exact_seeks_and_steps(app,
 
 @needs("ffmpeg")
 @needs_reelport
+@needs_svt
 def test_av1_plays_on_reelports_decoder_as_the_last_resort(app, tmp_path, monkeypatch, no_ffmpeg_in_reelport):
     """With no FFmpeg given to reelport and the graphics card's AV1 decoder left out (the test switch
     REELPORT_TEST_AV1_NO_CARD=1), AV1 still plays in reelport, on its own decoder, as the last resort. The control:

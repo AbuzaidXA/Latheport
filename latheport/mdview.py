@@ -324,8 +324,8 @@ def on_this_computer(path: str | Path, base: str | Path | None) -> bool:
     """False for a path on another computer's share (\\\\host\\share, //host, \\\\?\\UNC\\..., \\\\.\\ devices):
     even looking at one sends the Windows sign-in to that host. A file opened from a share (base: its folder) may
     reach that same share (the user chose it); no other share is ever touched."""
+    text = os.path.normpath(str(path))  # as written: Path on Python 3.11 makes \\\\\\host (three) a folder of this disk
     path = Path(path)
-    text = os.path.normpath(str(path))
     if not text.startswith(("\\\\", "//")):
         return True
     if text.startswith(("\\\\?\\", "\\\\.\\")):
@@ -1140,7 +1140,9 @@ class MarkdownView(QTextBrowser):
     def _local(self, src: str) -> Path | None:
         src = urllib.parse.unquote(src.split("#")[0].split("?")[0])
         if src.lower().startswith("file:///"):
-            return Path(QUrl(src).toLocalFile())
+            src = QUrl(src).toLocalFile()
+        if not on_this_computer(src, self.base):
+            return None
         p = Path(src)
         if not p.is_absolute():
             if self.base is None:

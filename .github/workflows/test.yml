@@ -10,6 +10,7 @@ jobs:
     # need are installed so their tests run.
     runs-on: windows-latest
     strategy:
+      fail-fast: false  # each Python's failures are worth reading, not only the first one's
       matrix:
         python: ["3.11", "3.13"]  # requires-python is 3.11 and later
     steps:

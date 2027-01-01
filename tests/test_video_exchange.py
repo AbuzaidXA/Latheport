@@ -6,6 +6,7 @@ import json
 import math
 import os
 import random
+import sys
 import time
 import tracemalloc
 from dataclasses import replace
@@ -1003,7 +1004,12 @@ def test_a_hostile_file_is_refused_with_a_sentence_and_never_a_crash(tmp_path, e
 
 @pytest.mark.parametrize(("ext", "name", "text"), ODD, ids=[f"{e[1:]}-{n}" for e, n, _ in ODD])
 def test_an_odd_but_harmless_file_is_read_as_far_as_it_makes_sense_and_can_be_saved(tmp_path, ext, name, text):
-    p, _ = exchange.read(put(tmp_path, "h" + ext, text))
+    f = put(tmp_path, "h" + ext, text)
+    if name == "nesting a thousand deep" and sys.version_info < (3, 12):  # Python 3.11 reads JSON less deep: a sentence then
+        with pytest.raises(ValueError, match="nested too deeply"):
+            exchange.read(f)
+        return
+    p, _ = exchange.read(f)
     for sq in p.sequences:
         for _, c in sq.clips():
             assert c.length > 0 and isinstance(c.speed, float | tuple) and (isinstance(c.speed, tuple) or abs(c.speed) >= 0.01)

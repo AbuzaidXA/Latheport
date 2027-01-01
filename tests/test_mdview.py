@@ -611,3 +611,9 @@ def test_the_page_follows_the_column_width(app, view):
     content = view.viewport().width() - fmt.leftMargin() - fmt.rightMargin()
     assert abs(content - 980) <= 1 and abs(fmt.leftMargin() - fmt.rightMargin()) <= 1
     assert Path(mdview.__file__).name == "mdview.py"
+
+
+@pytest.mark.parametrize("address", [r"\\evil\s\a.png", r"\\\evil\s\a.png", "///evil/s/a.png", "////evil/s/a.png", r"/\\evil\s\a.png"])
+def test_a_share_is_known_however_many_slashes_it_is_written_with(address):
+    """Path on Python 3.11 shortened three or more to one, and the share counted as a folder of this disk."""
+    assert not mdview.on_this_computer(address, None)

@@ -1,3 +1,4 @@
+import functools
 import os
 import tempfile
 from pathlib import Path
@@ -23,6 +24,39 @@ def pytest_addoption(parser):
     parser.addoption("--e2e", action="store_true", help="convert every sample to every format it can reach")
     parser.addoption("--screen", action="store_true", help="Pick a colour on the real screen: full-screen test "
                      "windows, the pointer moved and clicked (tests/screen_accuracy.py)")
+
+
+@functools.cache
+def no_card() -> str:
+    """Why nothing can be drawn on a graphics card here (GitHub's machines have none), or ""."""
+    import reelport as rp
+    from reelport import stage
+    try:
+        with stage.Stage(64, 64):
+            return ""
+    except rp.ReelportError as e:
+        return str(e)
+
+
+@functools.cache
+def no_sound() -> str:
+    """Why nothing can be played here (GitHub's machines have no sound output), or ""."""
+    import reelport as rp
+    try:
+        return "" if any(d["default"] for d in rp.devices()) else "no sound output"
+    except rp.ReelportError as e:
+        return str(e)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "graphics_card: draws on a graphics card, and is skipped where there is none")
+    config.addinivalue_line("markers", "sound_output: plays on a sound output, and is skipped where there is none")
+
+
+def pytest_runtest_setup(item):
+    for mark, why in (("graphics_card", no_card), ("sound_output", no_sound)):
+        if item.get_closest_marker(mark) and why():
+            pytest.skip(why())
 
 
 @pytest.fixture(autouse=True)

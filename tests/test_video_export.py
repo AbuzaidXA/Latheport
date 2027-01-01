@@ -127,6 +127,7 @@ def mean_error(a, b):
 
 # ---- frames: how many, which, in what order
 
+@pytest.mark.graphics_card
 def test_a_lossless_file_has_every_frame_of_the_stage_in_order(tmp_path):
     p, s = project_of(count_clip(0, 60, skip=20), w=480, h=270)
     out = tmp_path / "a.mkv"
@@ -139,6 +140,7 @@ def test_a_lossless_file_has_every_frame_of_the_stage_in_order(tmp_path):
     assert min(mean_error(want[i], want[i + 1]) for i in range(59)) > 0
 
 
+@pytest.mark.graphics_card
 def test_a_lossy_file_has_each_frame_nearer_to_its_own_picture_than_to_its_neighbours(tmp_path):
     p, s = project_of(count_clip(0, 80, skip=50), w=480, h=270)
     out = tmp_path / "a.mp4"
@@ -152,6 +154,7 @@ def test_a_lossy_file_has_each_frame_nearer_to_its_own_picture_than_to_its_neigh
         assert own < 0.5 * min(mean_error(got[i], want[i - 1]), mean_error(got[i], want[i + 1])), i
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize(("rate", "out_rate"), [(Fraction(25), Fraction(30)), (Fraction(25), Fraction(0)), (Fraction(30), Fraction(24)),
                                                 (Fraction(24000, 1001), Fraction(0))])
 def test_another_frame_rate_shows_the_sequence_frame_on_show_at_each_time(tmp_path, rate, out_rate):
@@ -173,6 +176,7 @@ def test_another_frame_rate_shows_the_sequence_frame_on_show_at_each_time(tmp_pa
         assert np.array_equal(got[i], ref[int(i * rate / r)]), (i, int(i * rate / r))
 
 
+@pytest.mark.graphics_card
 def test_a_part_of_the_sequence_has_those_frames_and_that_sound(tmp_path):
     p, s = project_of(count_clip(0, 100), w=480, h=270)
     out = tmp_path / "a.mkv"
@@ -181,6 +185,7 @@ def test_a_part_of_the_sequence_has_those_frames_and_that_sound(tmp_path):
     assert np.array_equal(got, stage_pictures(p, s, range(30, 55)))
 
 
+@pytest.mark.graphics_card
 def test_progress_rises_to_one_and_the_duration_is_the_sequence(tmp_path):
     p, s = project_of(colour(0, 150, (0.2, 0.4, 0.6)))
     seen: list[float] = []
@@ -191,6 +196,7 @@ def test_progress_rises_to_one_and_the_duration_is_the_sequence(tmp_path):
     assert d == pytest.approx(6.0, abs=0.01)
 
 
+@pytest.mark.graphics_card
 def test_the_number_of_frames_and_the_rate_of_a_ntsc_sequence(tmp_path):
     p, s = project_of(colour(0, 120, (0.5, 0.5, 0.5)), rate=Fraction(24000, 1001))
     out = tmp_path / "a.mp4"
@@ -222,6 +228,7 @@ def whites(out, w=64, h=36):
     return [int(i) for i in np.nonzero(got.reshape(len(got), -1).mean(axis=1) > 128)[0]]
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize(("rate", "preset", "within"), [(Fraction(25), ex.Preset("a", "mkv", "h264", 50, sound="flac"), 0.001),
                                                           (Fraction(25), ex.Preset("b", "mp4", "h264", 50, sound="aac"), 0.001),
                                                           (Fraction(30000, 1001), ex.Preset("c", "mkv", "h264", 50, sound="flac"), 0.001)])
@@ -239,6 +246,7 @@ def test_the_sound_is_in_step_with_the_picture_to_a_millisecond_at_the_start_and
         assert abs(first / 48000 - t) <= within, (f, first / 48000, t)
 
 
+@pytest.mark.graphics_card
 def test_without_any_sound_the_file_has_no_sound_track_and_with_it_the_sound_ends_with_the_picture(tmp_path):
     p, s = project_of(colour(0, 50, (1, 0, 0)))
     out = tmp_path / "a.mp4"
@@ -258,6 +266,7 @@ COLOURS = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 1.0, 1.0), (
            (1.0, 1.0, 0.0), (0.0, 1.0, 1.0), (1.0, 0.0, 1.0)]
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize("preset", [ex.Preset("h264", "mp4", "h264", 100), ex.Preset("hevc", "mp4", "hevc", 100, ten_bit=True),
                                     ex.Preset("prores", "mov", "prores", 80, ten_bit=True), ex.Preset("ffv1", "mkv", "ffv1", 100),
                                     ex.Preset("ffv1deep", "mkv", "ffv1", 100, ten_bit=True)], ids=lambda x: x.name)
@@ -277,6 +286,7 @@ def test_plain_colours_come_back_within_2_of_255(tmp_path, preset):
         assert np.abs(mid - want).max() <= 4, (preset.name, c, mid.min(axis=0), mid.max(axis=0), want)  # the stage's dither, kept by the encoder
 
 
+@pytest.mark.graphics_card
 def test_hdr_goes_out_as_hlg_with_ordinary_white_at_paper_white(tmp_path):
     """An ordinary picture's numbers as BT.2100's HLG, its white at 203 of 1000 nits, worked out here and decoded by FFmpeg."""
     to_2020 = np.array([[0.627404, 0.329283, 0.043313], [0.069097, 0.919540, 0.011362], [0.016391, 0.088013, 0.895595]])
@@ -296,6 +306,7 @@ def test_hdr_goes_out_as_hlg_with_ordinary_white_at_paper_white(tmp_path):
         assert np.abs(got[5 * i + 2, 30:42, 50:78].mean((0, 1)) - hlg(c)).max() < 0.01, c
 
 
+@pytest.mark.graphics_card
 def test_a_small_picture_has_the_sd_matrix_and_a_large_one_the_hd_matrix_in_the_tags_and_in_the_numbers(tmp_path):
     for w, h, name, matrix in ((1280, 720, "bt709", "bt709"), (640, 360, "smpte170m", "bt601")):
         p, s = project_of([colour(0, 3, (0.8, 0.3, 0.1))], w=w, h=h)
@@ -309,6 +320,7 @@ def test_a_small_picture_has_the_sd_matrix_and_a_large_one_the_hd_matrix_in_the_
         assert np.abs(wrong - got).max() > 6, w  # the other matrix would read it differently: the check can fail
 
 
+@pytest.mark.graphics_card
 def test_a_picture_can_be_scaled_and_given_another_rate(tmp_path):
     p, s = project_of([colour(0, 50, (0.2, 0.4, 0.6))], w=640, h=360)
     out = tmp_path / "a.mp4"
@@ -318,6 +330,7 @@ def test_a_picture_can_be_scaled_and_given_another_rate(tmp_path):
     assert (v["width"], v["height"], v["r_frame_rate"], int(v["nb_read_frames"])) == (320, 180, "10/1", 20)
 
 
+@pytest.mark.graphics_card
 def test_an_odd_sized_sequence_gets_even_sizes_and_black_where_it_was_padded(tmp_path):
     p, s = project_of([colour(0, 5, (1.0, 1.0, 1.0))], w=101, h=61)
     out = tmp_path / "a.mp4"
@@ -336,6 +349,7 @@ def test_an_odd_sized_sequence_gets_even_sizes_and_black_where_it_was_padded(tmp
 
 # ---- the other kinds of file
 
+@pytest.mark.graphics_card
 def test_a_gif_has_its_frames_at_its_rate_and_loops(tmp_path):
     p, s = project_of([colour(0, 25, (1, 0, 0)), colour(25, 25, (0, 0, 1))], w=96, h=54)
     out = tmp_path / "a.gif"
@@ -348,6 +362,7 @@ def test_a_gif_has_its_frames_at_its_rate_and_loops(tmp_path):
     assert out.read_bytes()[:6] == b"GIF89a" and b"NETSCAPE2.0" in out.read_bytes()[:800]
 
 
+@pytest.mark.graphics_card
 def test_numbered_pictures_are_png_files_in_a_folder_each_the_stage_s_picture(tmp_path):
     from PIL import Image
     p, s = project_of([colour(0, 3, (1, 0, 0)), colour(3, 3, (0.2, 0.5, 0.9))], w=64, h=36)
@@ -365,6 +380,7 @@ def test_numbered_pictures_are_png_files_in_a_folder_each_the_stage_s_picture(tm
     assert sorted(x.name for x in folder.iterdir()) == files
 
 
+@pytest.mark.graphics_card
 def test_ten_bit_pictures_are_sixteen_bit_pngs_without_steps(tmp_path):
     p, s = project_of([colour(0, 1, (0.5, 0.5, 0.5))], w=64, h=36)
     ex.export(p, s, replace(preset_of("png"), ten_bit=True), tmp_path / "d.png", scratch=tmp_path)
@@ -403,6 +419,7 @@ def test_sound_only_of_a_sequence_without_sound_is_silence_as_long_as_it_is(tmp_
     assert len(x) == 3 * 48000 and not x.any()
 
 
+@pytest.mark.graphics_card
 def test_a_sequence_with_sound_and_no_picture_is_black_with_the_sound(tmp_path):
     src = wav(tmp_path / "t.wav", np.full((48000, 2), 0.3, np.float32))
     p, s = project_of(sound=[seq.Clip(0, 25, source=src, total=25)])
@@ -431,6 +448,7 @@ def test_nothing_to_export_and_a_folder_that_is_not_there_are_said_plainly(tmp_p
     assert leftovers(tmp_path) == []
 
 
+@pytest.mark.graphics_card
 def test_a_file_that_cannot_be_read_is_black_and_said(tmp_path):
     p, s = project_of([seq.Clip(0, 10, source=str(tmp_path / "missing.mp4"), total=10)], sound=[seq.Clip(0, 10, source=str(tmp_path / "missing.mp4"))])
     out = tmp_path / "a.mkv"
@@ -439,12 +457,14 @@ def test_a_file_that_cannot_be_read_is_black_and_said(tmp_path):
     assert decode(out, 64, 36).max() == 0 and len(decode(out, 64, 36)) == 10
 
 
+@pytest.mark.graphics_card
 def test_a_video_without_sound_is_silent_and_said(tmp_path):
     p, s = project_of([count_clip(0, 10)], sound=[count_clip(0, 10)], w=480, h=270)
     said = ex.export(p, s, H264, tmp_path / "a.mp4", scratch=tmp_path)
     assert said == ["count.mp4 has no sound that can be read, so it is silent."]
 
 
+@pytest.mark.graphics_card
 def test_stopping_midway_leaves_nothing_and_is_quick(tmp_path):
     p, s = project_of([colour(0, 4000, (0.3, 0.3, 0.3))], w=640, h=360)
     out = tmp_path / "a.mp4"
@@ -463,6 +483,7 @@ def test_stopping_midway_leaves_nothing_and_is_quick(tmp_path):
     assert out.read_bytes() == b"old" and leftovers(tmp_path) == ["a.mp4", "scratch"] and leftovers(scratch) == []
 
 
+@pytest.mark.graphics_card
 @pytest.mark.skipif(os.name != "nt", reason="only Windows keeps an open file from being deleted")
 def test_a_half_made_file_somebody_still_reads_goes_when_they_are_done(tmp_path):
     """A virus scanner, or the encoder itself on a busy PC, has it open for a moment after the stop."""
@@ -479,6 +500,7 @@ def test_a_half_made_file_somebody_still_reads_goes_when_they_are_done(tmp_path)
     assert leftovers(tmp_path) == []
 
 
+@pytest.mark.graphics_card
 def test_the_running_conversions_token_stops_it_too(tmp_path):
     p, s = project_of([colour(0, 4000, (0.3, 0.3, 0.3))], w=640, h=360)
     token = cancel.Token()
@@ -504,6 +526,7 @@ def test_a_stop_that_ends_the_encoder_first_is_a_stop_and_not_a_failure(tmp_path
     assert leftovers(tmp_path) == []
 
 
+@pytest.mark.graphics_card
 def test_an_encoder_that_cannot_make_the_format_leaves_the_old_file_and_says_so(tmp_path):
     p, s = project_of([colour(0, 10, (1, 0, 0))])
     out = tmp_path / "a.mp4"
@@ -567,6 +590,7 @@ def test_a_file_in_use_keeps_its_old_content_and_no_part_stays(tmp_path):
     assert leftovers(tmp_path) == ["a.mp4"] and out.is_dir()
 
 
+@pytest.mark.graphics_card
 def test_an_old_file_is_replaced_when_all_is_well(tmp_path):
     p, s = project_of([colour(0, 10, (1, 0, 0))])
     out = tmp_path / "a.mp4"
@@ -575,6 +599,7 @@ def test_an_old_file_is_replaced_when_all_is_well(tmp_path):
     assert video_of(out)["codec_name"] == "h264" and leftovers(tmp_path) == ["a.mp4"]
 
 
+@pytest.mark.graphics_card
 def test_ffmpeg_is_started_without_a_shell_or_a_window_and_the_scratch_is_cleaned(tmp_path, monkeypatch):
     seen = []
     real = subprocess.Popen
@@ -593,6 +618,7 @@ def test_ffmpeg_is_started_without_a_shell_or_a_window_and_the_scratch_is_cleane
     assert "-nostdin" not in a[0] or "pipe:0" in a[0]
 
 
+@pytest.mark.graphics_card
 def test_memory_stays_with_a_few_pictures_however_long_it_is(tmp_path):
     p, s = project_of([colour(0, 400, (0.3, 0.3, 0.3))], w=640, h=360)
     tracemalloc.start()
@@ -615,6 +641,7 @@ def test_the_presets_are_distinct_and_each_names_a_kind_of_file_that_can_be_made
         assert x.container in ex.MUX or x.container == "png"
 
 
+@pytest.mark.graphics_card
 def test_quality_goes_from_big_files_to_small_ones(tmp_path):
     p, s = project_of([seq.Clip(0, 30, kind=seq.TITLE)], w=320, h=180)
     sizes = []
@@ -659,6 +686,7 @@ def test_two_who_ask_for_the_encoders_at_once_try_them_once(monkeypatch):
     assert len(tried) == len(set(tried)) == sum(len(g) for g in ex.CARDS.values())
 
 
+@pytest.mark.graphics_card
 def test_a_card_preset_says_so_when_the_card_has_no_encoder_and_still_makes_the_file(tmp_path, monkeypatch):
     monkeypatch.setattr(ex, "encoders", lambda *_a: set())
     p, s = project_of([colour(0, 10, (1, 0, 0))])
@@ -675,6 +703,7 @@ def test_the_graphics_card_encoder_makes_a_good_file(tmp_path):
     assert np.abs(decode(out, 320, 180)[10, 90, 160].astype(int) - [204, 77, 26]).max() <= 3
 
 
+@pytest.mark.graphics_card
 def test_one_picture_is_saved_as_png_or_jpeg(tmp_path):
     from PIL import Image
     p, s = project_of([colour(0, 5, (0.8, 0.3, 0.1)), colour(5, 5, (0.1, 0.3, 0.8))], w=64, h=36)
@@ -696,6 +725,7 @@ CODECS = {"h264": "h264", "hevc": "hevc", "vvc": "vvc", "av1": "av1", "vp9": "vp
 SOUNDS = {"aac": "aac", "opus": "opus", "flac": "flac", "pcm": "pcm_s24le"}
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize("preset", [pytest.param(x, marks=NO_H266 if x.video == "vvc" else ()) for x in ex.PRESETS if x.video in CODECS], ids=lambda x: x.name)
 def test_every_video_preset_makes_a_file_with_its_codec_its_pixels_and_its_sound(tmp_path, preset):
     src = wav(tmp_path / "t.wav", np.full((48000, 2), 0.2, np.float32))
@@ -722,6 +752,7 @@ def test_other_sound_only_containers(tmp_path, container, sound, codec):
     assert probe(out)["streams"][0]["codec_name"] == codec and float(probe(out)["format"]["duration"]) == pytest.approx(1.0, abs=0.06)
 
 
+@pytest.mark.graphics_card
 def test_a_rate_like_29_97_is_the_broadcast_rate(tmp_path):
     assert ex._fraction(29.97) == Fraction(30000, 1001) and ex._fraction(23.976) == Fraction(24000, 1001)
     assert ex._fraction(12.34) == Fraction(617, 50)
@@ -761,6 +792,7 @@ def test_the_options_each_encoder_gets_follow_the_quality_and_the_bitrate():
         q("none")
 
 
+@pytest.mark.graphics_card
 def test_a_sequence_with_another_sound_rate_gives_the_same_length_and_rate_in_the_file(tmp_path):
     tone = (0.3 * np.sin(2 * np.pi * 440 * np.arange(44100 * 2) / 44100))[:, None].repeat(2, axis=1)
     src = wav(tmp_path / "t.wav", tone, 44100)
@@ -785,6 +817,7 @@ def test_the_sound_bitrate_sets_the_size_of_the_sound(tmp_path):
     assert 64e3 / 8 * 10 * 0.7 < sizes[0] < 64e3 / 8 * 10 * 1.3 and 256e3 / 8 * 10 * 0.7 < sizes[1] < 256e3 / 8 * 10 * 1.3
 
 
+@pytest.mark.graphics_card
 def test_an_mp4_has_its_index_first_and_hevc_carries_the_tag_players_want(tmp_path):
     p, s = project_of([colour(0, 10, (0.5, 0.5, 0.5))])
     out = tmp_path / "a.mp4"
@@ -832,6 +865,7 @@ def test_h266_goes_from_small_files_to_big_ones_and_keeps_to_a_bitrate():
     assert o[-2:] == ["-b:v", "4000k"] and "-qp" not in o and pix == "yuv420p10le" and not card
 
 
+@pytest.mark.graphics_card
 def test_a_gif_and_a_numbered_series_ignore_the_sound_and_a_ten_bit_gif_still_works(tmp_path):
     src = wav(tmp_path / "t.wav", np.full((48000, 2), 0.2, np.float32))
     p, s = project_of([colour(0, 10, (0, 0.6, 0))], w=64, h=36, sound=[seq.Clip(0, 10, source=src, total=10)])
@@ -841,6 +875,7 @@ def test_a_gif_and_a_numbered_series_ignore_the_sound_and_a_ten_bit_gif_still_wo
     assert len(list((tmp_path / "b").iterdir())) == 10
 
 
+@pytest.mark.graphics_card
 def test_ten_bit_pictures_reach_ffmpeg_as_half_floats_and_8_bit_ones_as_bytes(tmp_path, monkeypatch):
     seen = []
     real = subprocess.Popen
@@ -853,6 +888,7 @@ def test_ten_bit_pictures_reach_ffmpeg_as_half_floats_and_8_bit_ones_as_bytes(tm
     assert ten[ten.index("-threads") + 1] == "3" and "-threads" not in plain
 
 
+@pytest.mark.graphics_card
 def test_the_stats_say_where_the_time_went_and_no_thread_of_the_sound_is_left(tmp_path):
     src = wav(tmp_path / "t.wav", np.full((48000, 2), 0.2, np.float32))
     p, s = project_of([colour(0, 25, (0.5, 0.5, 0.5))], sound=[seq.Clip(0, 25, source=src, total=25)])
@@ -862,6 +898,7 @@ def test_the_stats_say_where_the_time_went_and_no_thread_of_the_sound_is_left(tm
     assert not [t for t in threading.enumerate() if t.name.startswith("video sound")]
 
 
+@pytest.mark.graphics_card
 def test_a_look_file_that_cannot_be_read_is_said_and_the_colours_are_left_out(tmp_path):
     p, s = project_of([colour(0, 5, (0.5, 0.5, 0.5)).__class__(0, 5, kind=seq.COLOUR, look=str(tmp_path / "nofile.cube")).with_data(colour=(0.5, 0.5, 0.5))])
     said = ex.export(p, s, replace(H264, sound="none"), tmp_path / "a.mp4", scratch=tmp_path)
@@ -895,6 +932,7 @@ def test_an_encoder_that_did_not_answer_in_time_is_asked_again(monkeypatch):
     assert sorted(again) == ["h264_nvenc", "hevc_nvenc"] and len(asked) == len({n for n, _ in asked}) + 2
 
 
+@pytest.mark.graphics_card
 def test_stopping_a_numbered_series_leaves_no_folder_either(tmp_path):
     p, s = project_of([colour(0, 3000, (0.3, 0.3, 0.3))], w=64, h=36)
     stop: list[bool] = []
@@ -923,6 +961,7 @@ def edges(w, h, aside=0.0):
     return 0.5 + 0.2 * np.tanh(np.sin((x + aside + 0.61 * y) / 17) * 6)
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize("w, h", [(1280, 720), (640, 360), (1280, 719)], ids=["by the card", "by FFmpeg", "by FFmpeg, odd"])
 @pytest.mark.parametrize("ten", [False, True], ids=["8 bit", "10 bit"])
 def test_colours_lie_in_line_with_the_left_pixel_however_they_are_halved(tmp_path, w, h, ten):
@@ -955,6 +994,7 @@ def test_colours_lie_in_line_with_the_left_pixel_however_they_are_halved(tmp_pat
     assert abs(best) < 0.15 and off(0) < 0.02
 
 
+@pytest.mark.graphics_card
 def test_numbered_pictures_never_touch_a_folder_that_is_there(tmp_path):
     """Holiday.png makes a folder "Holiday": one of that name is somebody's photos, and so may be the names beside it."""
     p, s = project_of([colour(0, 2, (1, 0, 0))], w=64, h=36)
@@ -972,6 +1012,7 @@ def test_numbered_pictures_never_touch_a_folder_that_is_there(tmp_path):
     assert all(f.read_bytes() == b"mine" for f in mine) and len(list(tmp_path.iterdir())) == 5
 
 
+@pytest.mark.graphics_card
 def test_an_export_never_replaces_a_file_the_project_is_made_of(tmp_path):
     p, s = project_of([colour(0, 3, (1, 0, 0))], w=64, h=36)
     clip = tmp_path / "Clip.mp4"

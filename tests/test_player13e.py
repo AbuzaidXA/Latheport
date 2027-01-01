@@ -168,6 +168,7 @@ def _window_title(p) -> str:
     return buf.value
 
 
+@pytest.mark.sound_output
 @needs_reelport
 def test_a_radio_address_plays_muted_with_the_title_in_the_window_title(app, settings, radio, tmp_path):
     p, session = _open(app, f"{radio.base}/radio", settings)
@@ -212,6 +213,7 @@ def test_a_radio_address_plays_muted_with_the_title_in_the_window_title(app, set
         close_player(app, p, session)
 
 
+@pytest.mark.sound_output
 @needs_reelport
 @pytest.mark.parametrize("name, ct, title", [
     ("s.pls", "audio/x-scpls", "Test Station (MP3)"),
@@ -230,6 +232,7 @@ def test_each_list_kind_puts_its_entries_in_the_playlist_and_plays_the_first(app
         close_player(app, p, session)
 
 
+@pytest.mark.sound_output
 @needs_reelport
 def test_a_list_address_by_its_content_a_mirror_and_a_bomb(app, settings, radio):
     p, session = _open(app, f"{radio.base}/radio", settings)

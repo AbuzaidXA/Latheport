@@ -436,6 +436,7 @@ def test_cover_pictures_from_each_kind_of_tag(tmp_path):
     assert cover.find(sub / "plain.mp3")[:3] == b"\xff\xd8\xff"
 
 
+@pytest.mark.sound_output
 @needs_reelport
 @needs("ffmpeg")
 def test_a_song_shows_its_cover_and_title_and_never_a_black_window(app, samples, settings, tmp_path):

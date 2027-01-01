@@ -102,6 +102,7 @@ def test_the_screen_stays_on_while_a_film_plays_and_not_while_it_is_paused(app, 
     assert p.awake is None and state() & DISPLAY == 0
 
 
+@pytest.mark.sound_output
 @needs_reelport
 @needs("ffmpeg")
 @windows

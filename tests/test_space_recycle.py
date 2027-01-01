@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from latheport import paths, selfupdate
+from latheport.safety import is_junction
 from latheport.space import recycle
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the Recycle Bin is Windows only")
@@ -152,6 +153,17 @@ def make_junction(link: Path, target: Path) -> None:
     done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, check=False)
     if done.returncode:
         pytest.skip("cannot make a junction here")
+
+
+def test_a_junction_is_known_on_every_python(tmp_path):
+    """os.path.isjunction and DirEntry.is_junction came with Python 3.12; on 3.11 a junction counted as the folder it
+    points to, and a link in the Markdown window ended in an error."""
+    real = make_tree(tmp_path)
+    make_junction(tmp_path / "link", real)
+    assert is_junction(tmp_path / "link") and is_junction(str(tmp_path / "link"))
+    assert not is_junction(real) and not is_junction(real / "a.txt") and not is_junction(tmp_path / "gone")
+    with os.scandir(tmp_path) as it:
+        assert {e.name for e in it if is_junction(e)} == {"link"}
 
 
 def test_a_junction_is_moved_as_the_link_and_never_followed(tmp_path):

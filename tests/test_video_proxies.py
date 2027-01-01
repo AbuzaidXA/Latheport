@@ -83,6 +83,7 @@ def numbers(path, swap=lambda p: p, steps=1):
     return out, painter.open[0].info
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize("name", ["dnxhr", "ntsc", "uneven", "late", "behind"])
 def test_a_copy_shows_the_same_picture_at_every_moment(films, made, name):
     a = media.about(films[name])
@@ -195,6 +196,7 @@ def test_putting_the_finished_file_in_order_may_take_longer(films, made, monkeyp
     assert 3.3 < time.perf_counter() - began[0] < 30
 
 
+@pytest.mark.graphics_card
 def test_noise_is_taken_out_of_a_copy_by_half(films, made):
     """Its pixels are the mean of four, so there is half as much."""
     from reelport.stage import Stage
@@ -285,6 +287,7 @@ def test_closing_stops_the_work(films, made):
     assert not list(proxies.folder().glob("*.part"))
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize("tags", [(), ("-colorspace", "smpte170m", "-color_primaries", "smpte170m", "-color_trc", "smpte170m"), ("-colorspace", "bt709", "-color_range", "pc")],
                          ids=["none named", "bt601 named", "full range"])
 def test_a_copy_has_the_files_colours(made, tmp_path, tags):

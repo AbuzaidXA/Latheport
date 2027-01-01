@@ -293,12 +293,13 @@ def test_the_converters_thread_is_held_until_it_has_ended(window, tmp_path, monk
 
     from latheport import gui
     real = gui.awake.hold
+    looked = threading.Event()  # the thread ends once the test has looked, however slow the PC is
 
     @contextlib.contextmanager
     def slow(*a, **k):
         with real(*a, **k):
             yield
-        time.sleep(0.4)
+        looked.wait(20)
     monkeypatch.setattr(gui.awake, "hold", slow)
     f = tmp_path / "a.json"
     f.write_text('{"a": 1}', encoding="utf-8")
@@ -311,7 +312,9 @@ def test_the_converters_thread_is_held_until_it_has_ended(window, tmp_path, monk
     assert window.job is None
     gc.collect()
     held = gui._THREADS - before
-    assert len(held) == 1 and next(iter(held)).isRunning() and gui.still_running(window)
+    still = len(held) == 1 and next(iter(held)).isRunning() and gui.still_running(window)
+    looked.set()
+    assert still
     while gui._THREADS - before and time.monotonic() < end:
         QApplication.processEvents()
         time.sleep(0.002)

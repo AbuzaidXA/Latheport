@@ -87,6 +87,7 @@ from . import ask, mdfile, resets, textsize, theme
 from .chrome import CaptionButtons, Frameless
 from .mdedit import PICTURE_EXTS, SourceEditor, count_words, find_pattern, source_css
 from .mdview import MarkdownView, PageRead, on_this_computer, read_page, take_maths
+from .safety import is_junction
 
 LAYOUTS = ("view", "side", "write")
 LAYOUT_NAMES = {"view": "View", "side": "Side by side", "write": "Write"}
@@ -147,7 +148,7 @@ def _link_elsewhere(path: Path, base: Path) -> bool:
     for part in p.parts[1:]:
         cur = cur / part
         try:
-            if (cur.is_symlink() or cur.is_junction()) and not on_this_computer(os.readlink(cur), base):
+            if (cur.is_symlink() or is_junction(cur)) and not on_this_computer(os.readlink(cur), base):
                 return True
         except (OSError, ValueError):
             return False
@@ -1244,7 +1245,7 @@ class MarkdownWindow(Frameless, QWidget):
         """A link to another file: a Markdown file opens here (Back returns); anything else is said, not opened.
         Nothing on another computer is touched unless this file came from that same share."""
         path = Path(target)
-        if not on_this_computer(path, self.path.parent) or _link_elsewhere(path, self.path.parent):
+        if not on_this_computer(target, self.path.parent) or _link_elsewhere(path, self.path.parent):
             self.say(f"Not opened: {path.name} is on another computer.")
             return
         if path.suffix.lower() not in MARKDOWN_EXTS:

@@ -558,6 +558,7 @@ def red(at=0, n=100, **kw):
     return seq.Clip(at, n, kind=seq.COLOUR).with_data(colour=(1.0, 0.0, 0.0))
 
 
+@pytest.mark.graphics_card
 def test_a_frame_grabbed_is_the_pictures_colours_at_full_size(picture_thread):
     p, s = little(red(0, 10), seq.Clip(10, 10, kind=seq.COLOUR).with_data(colour=(0.0, 0.0, 1.0)))
     im = picture_thread.grab(p, s, 5)
@@ -568,6 +569,7 @@ def test_a_frame_grabbed_is_the_pictures_colours_at_full_size(picture_thread):
     assert c.blue() > 240 and c.red() < 15
 
 
+@pytest.mark.graphics_card
 def test_what_is_shown_is_drawn_and_said_with_its_frame(picture_thread):
     p, s = little(red())
     picture_thread.show(p, s, 7)
@@ -576,6 +578,7 @@ def test_what_is_shown_is_drawn_and_said_with_its_frame(picture_thread):
     assert waits(lambda: 9 in picture_thread.heard["drawn"])
 
 
+@pytest.mark.graphics_card
 def test_the_scopes_get_a_picture_only_when_they_ask_for_one(picture_thread):
     p, s = little(red())
     picture_thread.show(p, s, 1)
@@ -589,6 +592,7 @@ def test_the_scopes_get_a_picture_only_when_they_ask_for_one(picture_thread):
     assert int(a[18, 30, 2]) > 240 and int(a[18, 30, 0]) < 15  # BGRA: the red is in the third place
 
 
+@pytest.mark.graphics_card
 def test_a_file_that_cant_be_opened_is_said_once(picture_thread, tmp_path):
     gone = str(tmp_path / "gone.mp4")
     p, s = little(seq.Clip(0, 50, kind=seq.FILE, source=gone))
@@ -600,6 +604,7 @@ def test_a_file_that_cant_be_opened_is_said_once(picture_thread, tmp_path):
     assert picture_thread.heard["failed"] == [gone]
 
 
+@pytest.mark.graphics_card
 def test_frames_that_came_late_while_playing_are_counted_from_the_start_of_each_play(picture_thread):
     p, s = little(red())
     now = [0]
@@ -620,6 +625,7 @@ def test_frames_that_came_late_while_playing_are_counted_from_the_start_of_each_
     assert picture_thread.late == 0
 
 
+@pytest.mark.graphics_card
 def test_a_clock_decides_the_frame_shown_and_stop_gives_it_back(picture_thread):
     p, s = little(red())
     picture_thread.show(p, s, 20)
@@ -632,6 +638,7 @@ def test_a_clock_decides_the_frame_shown_and_stop_gives_it_back(picture_thread):
     assert waits(lambda: 21 in picture_thread.heard["drawn"][n:])
 
 
+@pytest.mark.graphics_card
 def test_work_is_done_on_the_picture_thread_and_its_mistakes_come_back_to_who_asked(picture_thread):
     import threading
     assert picture_thread.ask(lambda painter: threading.current_thread().name) == "video picture"
@@ -671,6 +678,7 @@ def got(t, c, at=0.0, shape=(16, 9)):
     return pm
 
 
+@pytest.mark.graphics_card
 def test_a_small_picture_comes_later_and_is_then_there_at_once(thumbs):
     c = red()
     assert thumbs.get(c, 0.0, (16, 9)) is None
@@ -681,6 +689,7 @@ def test_a_small_picture_comes_later_and_is_then_there_at_once(thumbs):
     assert thumbs.get(c, 0.0, (16, 9)) is not None
 
 
+@pytest.mark.graphics_card
 def test_a_small_picture_is_as_wide_to_high_as_asked_and_not_narrower_than_eight(thumbs):
     pm = got(thumbs, red(), shape=(1, 1))
     assert (pm.width(), pm.height()) == (64, 64)
@@ -690,6 +699,7 @@ def test_a_small_picture_is_as_wide_to_high_as_asked_and_not_narrower_than_eight
     assert (pm.width(), pm.height()) == (256, 64)
 
 
+@pytest.mark.graphics_card
 def test_pictures_of_a_file_are_kept_for_each_half_second_of_it_and_other_clips_for_one_moment(thumbs):
     f = seq.Clip(0, 100, kind=seq.FILE, source="")  # a file that isn't there: black, but kept all the same
     got(thumbs, f, 0.0)
@@ -702,6 +712,7 @@ def test_pictures_of_a_file_are_kept_for_each_half_second_of_it_and_other_clips_
     assert thumbs.get(c, 0.0, (16, 9)) is not None and thumbs.get(c, 0.0, (4, 3)) is None  # another shape is another picture
 
 
+@pytest.mark.graphics_card
 def test_the_picture_of_a_clip_is_by_what_it_shows(thumbs):
     blue = seq.Clip(0, 100, kind=seq.COLOUR).with_data(colour=(0.0, 0.0, 1.0))
     a, b = got(thumbs, red()), got(thumbs, blue)

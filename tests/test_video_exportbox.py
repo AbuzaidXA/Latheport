@@ -148,6 +148,7 @@ def test_the_last_settings_come_back_and_nonsense_does_not(make, tmp_path):
 ALL = [pytest.param(c, v, d, marks=NO_H266 if v == "vvc" else ()) for c, vs in eb.VIDEO_IN.items() for v in vs for d in (("", "deep", "hdr") if v == "hevc" else ("deep", "hdr") if v == "vvc" else ("", "deep") if v in eb.DEEP else ("",))]
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize(("container", "video", "depth"), ALL)
 def test_every_picture_that_can_be_chosen_is_made(container, video, depth, tmp_path):
     p, s = project_of(colour(0, 6, (0.2, 0.4, 0.6)), w=320, h=180)
@@ -160,6 +161,7 @@ def test_every_picture_that_can_be_chosen_is_made(container, video, depth, tmp_p
     assert (v.get("color_transfer") == "arib-std-b67") == pr.hdr
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize(("container", "sound"), [(c, k) for c, ks in eb.SOUND_IN.items() for k in ks if k != "none"])
 def test_every_sound_that_can_be_chosen_is_made(container, sound, tmp_path):
     import numpy as np
@@ -172,6 +174,7 @@ def test_every_sound_that_can_be_chosen_is_made(container, sound, tmp_path):
     assert a["codec_name"] == {"pcm": "pcm_s24le"}.get(sound, sound)
 
 
+@pytest.mark.graphics_card
 def test_the_window_makes_what_was_set_and_remembers_it(tmp_path, monkeypatch):
     from latheport.video import window
     QApplication.instance() or QApplication([])

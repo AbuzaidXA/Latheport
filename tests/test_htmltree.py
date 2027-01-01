@@ -114,7 +114,9 @@ def test_an_end_tag_closes_everything_open_inside_it_and_a_stray_one_does_nothin
 def test_a_tag_left_open_holds_the_rest_of_the_page_as_before():
     root = htmltree.parse("<div>a<p>b</div>c")
     assert htmltree.write(root) == "<div>a<p>b</p></div>c"
-    assert htmltree.write(htmltree.parse('<iframe src=x><p>swallowed</p>')) == '<iframe src="x"><p>swallowed</p></iframe>'
+    # newer patch releases of Python (3.13.17, 3.11.15) read what is in an <iframe> as text, as browsers do
+    assert htmltree.write(htmltree.parse('<iframe src=x><p>swallowed</p>')) in (
+        '<iframe src="x"><p>swallowed</p></iframe>', '<iframe src="x">&lt;p&gt;swallowed&lt;/p&gt;</iframe>')
 
 
 def test_attribute_values_are_quoted_and_escaped_so_none_can_break_out():
@@ -135,7 +137,10 @@ def test_a_name_that_cannot_be_written_as_one_name_is_left_out():
 
 
 def test_comments_cannot_end_early_or_hold_markup():
-    for raw, want in (("<!-- --!><img src=x onerror=a()> -->", "<!-- - -!  img src=x onerror=a()  -->"),
+    # --!> ends a comment in browsers and in newer patch releases of Python; older ones read on to -->
+    ends_it = htmltree.parse("<!-- --!><b>x</b>-->").find("b") is not None
+    for raw, want in (("<!-- --!><img src=x onerror=a()> -->",
+                       '<!-- --><img src="x" onerror="a()"/> --&gt;' if ends_it else "<!-- - -!  img src=x onerror=a()  -->"),
                       ("<!--><img src=x onerror=a()>-->", "<!--  img src=x onerror=a() -->"),
                       ("<!---><img src=x onerror=a()>-->", "<!---  img src=x onerror=a() -->"),
                       ("<!-- <!-- --><b>x</b> -->", "<!--  !- - --><b>x</b> --&gt;"),
@@ -151,7 +156,7 @@ def test_comments_cannot_end_early_or_hold_markup():
 def test_cdata_is_text_and_processing_instructions_are_dropped():
     assert htmltree.write(htmltree.parse("a<![CDATA[<b>x</b>]]>b")) == "a&lt;b&gt;x&lt;/b&gt;b"
     assert htmltree.write(htmltree.parse("<?php echo 1 ?>x")) == "x"
-    assert htmltree.write(htmltree.parse("<![if !IE]>x<![endif]>")) == "x"
+    assert htmltree.write(htmltree.parse("<![if !IE]>x<![endif]>")) in ("x", "<!--[if !IE]-->x<!--[endif]-->")  # a comment in newer Pythons
 
 
 def test_the_text_of_a_style_or_script_cannot_close_it_or_hold_a_tag():

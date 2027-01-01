@@ -114,6 +114,7 @@ def near(a, b, off=12):
 
 # ---------------------------------------------------------------- files
 
+@pytest.mark.graphics_card
 def test_the_first_file_gives_the_sequence_its_size_and_rate(win, clips):
     s = put(win, clips["red"], clips["blue"])
     assert (s.width, s.height, s.rate, s.end) == (320, 180, 25, 200)
@@ -126,6 +127,7 @@ def test_the_first_file_gives_the_sequence_its_size_and_rate(win, clips):
     assert win.sequence.rate == 25 and shape(win)[-1] == (200, 250)  # 50 pictures a second: the same two seconds
 
 
+@pytest.mark.graphics_card
 def test_sound_and_pictures_go_where_they_belong(win, clips):
     put(win, clips["red"])
     put(win, clips["tone"], at=100)
@@ -317,6 +319,7 @@ def test_undo_steps_have_words_and_a_slider_is_one_step(win, clips):
     assert win.project == win.saved
 
 
+@pytest.mark.graphics_card
 def test_keyframes_from_the_panel(win, clips):
     put(win, clips["red"])
     win.timeline.pick({row(win, "Video 1").clips[0].id})
@@ -346,6 +349,7 @@ def test_keys_stay_with_the_picture_when_the_clip_starts_later(win, clips):
     assert win.inspector.rows["x"].key.state == 2
 
 
+@pytest.mark.graphics_card
 def test_speed_moves_what_comes_after(win, clips):
     put(win, clips["red"], clips["blue"])
     win.timeline.pick({t.clips[0].id for t in win.sequence.tracks if t.clips})
@@ -356,6 +360,7 @@ def test_speed_moves_what_comes_after(win, clips):
     assert near(colour(win, 199), (254, 0, 0)) and near(colour(win, 200), (0, 0, 254))
 
 
+@pytest.mark.graphics_card
 def test_transitions(win, clips):
     put(win, clips["red"], clips["blue"])
     win.go(100)
@@ -376,6 +381,7 @@ def test_transitions(win, clips):
     assert "between two clips" in win.status.text()
 
 
+@pytest.mark.graphics_card
 def test_titles_colours_and_adjustments_go_above(win, clips):
     put(win, clips["red"])
     win.go(10)
@@ -395,6 +401,7 @@ def test_titles_colours_and_adjustments_go_above(win, clips):
     assert abs(r - g) < 4 and abs(g - b) < 4
 
 
+@pytest.mark.graphics_card
 def test_a_sequence_in_a_sequence(win, clips):
     put(win, clips["red"], clips["blue"])
     ids = {t.clips[1].id for t in win.sequence.tracks if t.clips}
@@ -412,6 +419,7 @@ def test_a_sequence_in_a_sequence(win, clips):
     assert len(win.project.sequences) == 1 and win.sequence.id == outer
 
 
+@pytest.mark.graphics_card
 def test_another_rate_keeps_every_cut_in_time(win, clips):
     put(win, clips["red"], clips["blue"])
     s = edits.at_rate(win.sequence, Fraction(50))
@@ -438,6 +446,7 @@ def test_markers_and_marks(win, clips):
 
 # ---------------------------------------------------------------- the hand on the picture
 
+@pytest.mark.graphics_card
 def test_the_hand_moves_the_picture(win, clips):
     put(win, clips["red"])
     put(win, clips["still"], at=0, track=0)
@@ -456,6 +465,7 @@ def test_the_hand_moves_the_picture(win, clips):
     assert near(colour(win, 0, 0.1, 0.1), (0, 0, 0)) and near(colour(win, 0, 0.9, 0.9), (254, 0, 0))
 
 
+@pytest.mark.graphics_card
 def test_a_colour_is_taken_out_by_a_click(win, clips):
     put(win, clips["blue"])
     win.step("Above", lambda s: seq.add_track(s, seq.VIDEO) if sum(t.kind == seq.VIDEO for t in s.tracks) < 2 else s)
@@ -485,6 +495,7 @@ def test_a_click_takes_the_mean_of_an_unevenly_lit_screen():
     assert picture.screen_colour(a, (0.1, 0.1, 0.9)) == (0.1, 0.1, 0.9)  # nothing is like it
 
 
+@pytest.mark.graphics_card
 @pytest.mark.parametrize("much", [0.5, 1.0, 1.5])
 def test_a_green_screen_goes_at_once_however_strong_its_green(win, clips, tmp_path, much):
     """With nothing set by hand: a dark, a usual and a bright screen, lit unevenly, clicked on in the dark corner."""
@@ -564,6 +575,7 @@ def concert(tmp_path, clips):
     return out
 
 
+@pytest.mark.graphics_card
 def test_cameras_are_put_in_step_by_their_sound_and_cut_by_the_keys(win, clips, tmp_path):
     films = concert(tmp_path, clips)
     win.add(films)
@@ -635,6 +647,7 @@ def test_a_camera_change_while_it_plays_doesnt_stop_it(win, clips, tmp_path):
     assert 8 < cut < 25 and row(win, "Video 1").clips[1].name == "Camera 2"
 
 
+@pytest.mark.graphics_card
 def test_holding_still_and_following_from_the_panel(win, clips, tmp_path):
     f = make(tmp_path / "move.mp4", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-vf", "crop=480:270:80+12*sin(n*1.9):45+9*cos(n*2.3)", "-t", "2",
              "-pix_fmt", "yuv420p")
@@ -688,6 +701,7 @@ def test_effects_on_a_sound_track_are_heard_and_undone(win, clips, tmp_path):
     assert win.rack_panel.isHidden()
 
 
+@pytest.mark.graphics_card
 def test_noise_is_measured_and_taken_out(win, clips, tmp_path):
     f = make(tmp_path / "noisy.mkv", "-f", "lavfi", "-i", "gradients=size=640x360:rate=25:c0=0x406080:c1=0xa08060:n=2:x0=0:y0=0:x1=640:y1=360:speed=0.00001", "-t", "0.4",
              "-vf", "format=gbrp,noise=alls=40:allf=t,format=yuv444p10le,format=yuv420p10le", "-c:v", "libx265", "-crf", "4", "-x265-params", "log-level=error")
@@ -708,6 +722,7 @@ def test_noise_is_measured_and_taken_out(win, clips, tmp_path):
     assert rough() < 0.25 * before
 
 
+@pytest.mark.graphics_card
 def test_a_phones_frame_goes_after_what_is_clicked_on(win, clips, tmp_path):
     f = make(tmp_path / "ball.mp4", "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=25", "-f", "lavfi", "-i", "color=gray:size=640x360:rate=25", "-filter_complex",
              "[1][0]overlay=x=40+8*n:y=150:shortest=1", "-t", "2", "-pix_fmt", "yuv420p")
@@ -726,6 +741,7 @@ def test_a_phones_frame_goes_after_what_is_clicked_on(win, clips, tmp_path):
         assert 0.12 < x < 0.88, (at, x)
 
 
+@pytest.mark.graphics_card
 def test_a_colour_range_is_picked_and_shown(win, clips):
     put(win, clips["red"])
     win.timeline.pick({row(win, "Video 1").clips[0].id})
@@ -748,6 +764,7 @@ def test_a_colour_range_is_picked_and_shown(win, clips):
 
 # ---------------------------------------------------------------- cuts, silences, captions
 
+@pytest.mark.graphics_card
 def test_cuts_are_found_and_made(win, clips, tmp_path):
     f = make(tmp_path / "three.mp4", "-f", "lavfi", "-i", "color=red:size=320x180:rate=25:d=1.2", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:d=1",
              "-f", "lavfi", "-i", "color=blue:size=320x180:rate=25:d=1", "-f", "lavfi", "-i", "sine=duration=3.2", "-filter_complex", "[0][1][2]concat=n=3[v]",
@@ -796,6 +813,7 @@ def test_silences_are_counted_then_cut_out_on_every_track(win, clips, tmp_path):
     assert shape(win) == [(0, 150)]
 
 
+@pytest.mark.graphics_card
 def test_captions_come_in_and_go_out(win, clips, tmp_path):
     put(win, clips["red"])
     f = tmp_path / "a.srt"
@@ -850,6 +868,7 @@ def test_a_project_is_saved_and_opened(win, clips, tmp_path):
     assert other.path == f and other.project == other.saved and set(other.facts) == {clips["red"], clips["blue"]}
 
 
+@pytest.mark.graphics_card
 def test_missing_files_are_found_again(win, clips, tmp_path):
     there = tmp_path / "a" / "red.mp4"
     there.parent.mkdir()
@@ -886,6 +905,7 @@ def test_unsaved_work_is_kept_aside_until_it_is_saved(win, clips, tmp_path):
     assert not kept.exists()
 
 
+@pytest.mark.graphics_card
 def test_an_edl_goes_out_and_comes_back(win, clips, tmp_path):
     put(win, clips["red"], clips["blue"])
     from latheport.video import exchange
@@ -899,6 +919,7 @@ def test_an_edl_goes_out_and_comes_back(win, clips, tmp_path):
     assert near(colour(other, 150), (0, 0, 254))
 
 
+@pytest.mark.graphics_card
 def test_export_makes_the_file(win, clips, tmp_path):
     put(win, clips["red"], clips["blue"])
     from latheport.video import export
@@ -930,6 +951,7 @@ def ask_and_export(win, out, monkeypatch, tick=None):
     return was
 
 
+@pytest.mark.graphics_card
 def test_the_folder_opens_after_an_export_when_asked_and_the_tick_is_remembered(win, clips, tmp_path, monkeypatch, opened):
     put(win, clips["red"])
     win.settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
@@ -943,6 +965,7 @@ def test_the_folder_opens_after_an_export_when_asked_and_the_tick_is_remembered(
     win.box.reject()
 
 
+@pytest.mark.graphics_card
 def test_numbered_pictures_open_their_own_folder(win, clips, tmp_path, opened):
     from latheport.video import export
     put(win, clips["red"])
@@ -1047,6 +1070,7 @@ def test_a_project_brought_back_or_from_another_editor_is_asked_about_before_it_
     assert empty.close() and len(asked) == 2  # nothing in it, nothing asked
 
 
+@pytest.mark.graphics_card
 def test_an_opened_projects_files_have_their_pictures(win, clips, tmp_path):
     """Each file in the list got an empty picture before it had been read, and kept it."""
     put(win, clips["red"])

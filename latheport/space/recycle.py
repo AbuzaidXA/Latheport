@@ -33,6 +33,8 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..safety import is_junction
+
 FO_DELETE = 0x0003
 FOF_SILENT = 0x0004
 FOF_NOCONFIRMATION = 0x0010
@@ -239,10 +241,7 @@ def _refusal(path: str) -> str | None:
 
 
 def _is_link(path: str) -> bool:
-    if os.path.islink(path):
-        return True
-    isjunction = getattr(os.path, "isjunction", None)
-    return bool(isjunction and isjunction(path))
+    return os.path.islink(path) or is_junction(path)
 
 
 def _measure(path: str) -> tuple[int, int, int]:
@@ -263,7 +262,7 @@ def _measure(path: str) -> tuple[int, int, int]:
             with os.scandir(stack.pop()) as it:
                 for entry in it:
                     try:
-                        if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
+                        if entry.is_symlink() or is_junction(entry):
                             files += 1
                         elif entry.is_dir(follow_symlinks=False):
                             stack.append(entry.path)

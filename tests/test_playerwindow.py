@@ -174,6 +174,7 @@ def test_keys_clicks_the_wheel_and_drops_do_what_they_do_in_reelports_window(ope
     assert asked[0] == "taken" and [f.replace("\\", "/") for f in asked[1]] == [str(film).replace("\\", "/")]
 
 
+@pytest.mark.sound_output
 def test_a_song_shows_the_visualizer_painted_by_qt(opening, tmp_path):
     song = tmp_path / "song.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=1000:d=30", "-af", "volume=12dB", str(song)], check=True)

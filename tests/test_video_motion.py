@@ -176,6 +176,7 @@ def test_a_steady_pan_stays_a_pan():
     assert np.abs(np.diff(s[:, 0])[20:-20] - 0.003).max() < 1e-4
 
 
+@pytest.mark.graphics_card
 @pytest.mark.skipif(not engines.find("ffmpeg"), reason="the film is made by FFmpeg")
 def test_a_shaky_file_is_held_still_on_the_stage(shaky, tmp_path):
     from reelport.stage import Stage
