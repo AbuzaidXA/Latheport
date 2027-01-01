@@ -49,6 +49,8 @@ from latheport.pipeline import convert
         id="later-line-not-a-hint",
     ),
 ])
+
+
 def test_excel_csv_separator_line(tmp_path, text, encoding, expected):
     source = tmp_path / "input.csv"
     source.write_bytes(text.encode(encoding))
