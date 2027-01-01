@@ -277,7 +277,8 @@ def test_latheports_own_process_loads_numpy_with_one_blas_thread():
     """Latheport's process (here through the command line's main) starts with OPENBLAS_NUM_THREADS=1, so a colour
     name looked up later commits about 66 MB instead of about 550 MB on a 16-thread PC. Controls: a program that
     imports latheport as a library keeps OpenBLAS's own threads, and so takes more memory on a PC of 4 or more
-    threads; and a value the user set is kept."""
+    threads (up to NumPy 2.5: from 2.6 on the threads' memory is no longer taken beforehand); and a value the user
+    set is kept."""
     root = Path(__file__).resolve().parents[1]
 
     def run(kind, preset=None):
@@ -294,7 +295,8 @@ def test_latheports_own_process_loads_numpy_with_one_blas_thread():
     lib_threads, lib_mb = run("library")
     assert app_threads == "1" and lib_threads == "unset"
     assert app_mb < 200, app_mb
-    if (os.cpu_count() or 1) >= 4:
+    import numpy
+    if (os.cpu_count() or 1) >= 4 and tuple(map(int, numpy.__version__.split(".")[:2])) < (2, 6):
         assert lib_mb > app_mb + 50, (lib_mb, app_mb)
     assert run("app", preset="3")[0] == "3"
 

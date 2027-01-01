@@ -251,7 +251,7 @@ def test_the_case_counts():
 
 
 def test_the_markdown_table_is_the_modules_table():
-    assert (Path(pc.__file__).with_name("psd_cases.md").read_bytes().decode() == pc.render_markdown())
+    assert (Path(pc.__file__).with_name("psd_cases.md").read_text("utf-8") == pc.render_markdown())
 
 
 @pytest.mark.parametrize("case", pc.CASES, ids=lambda c: c.file)

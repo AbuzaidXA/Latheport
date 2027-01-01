@@ -264,7 +264,7 @@ PRELUDE = textwrap.dedent("""
     import hashlib, concurrent.futures, getpass, locale, platform, uuid, mimetypes, plistlib, multiprocessing
     import logging, pathlib, glob, configparser, tomllib, zlib, bz2, lzma, xml.etree.ElementTree, html.parser
     import email.parser, difflib, asyncio
-    import numpy, PIL.Image, PySide6.QtCore, PySide6.QtGui, PySide6.QtWidgets, lxml.etree  # before the patch
+    import numpy, PIL.Image, PySide6.QtCore, PySide6.QtGui, PySide6.QtWidgets  # before the patch
     sys.platform = PLATFORM
     for name in ("winreg", "msvcrt", "_winapi"):
         sys.modules[name] = None
