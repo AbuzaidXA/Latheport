@@ -14,6 +14,7 @@ Newest first. Each entry is dated by when it landed.
 - GPX files keep heart rate, cadence, comments and symbols, and a note names what a map can't hold. Contributed by [@juanjopolo25](https://github.com/juanjopolo25) in [#76](https://github.com/crisptech/Latheport/pull/76).
 - Notebooks show a cell's JSON result when it has no other form. Contributed by [@cangen185-sudo](https://github.com/cangen185-sudo) in [#102](https://github.com/crisptech/Latheport/pull/102).
 - CSV files that begin with Excel's `sep=` line are read with that separator, tabs included. Contributed by [@DushsK](https://github.com/DushsK) in [#123](https://github.com/crisptech/Latheport/pull/123).
+- Google's and Outlook's contact CSVs keep an address's parts, a phone's kind, the organization and the labels. Contributed by [@dongheun89](https://github.com/dongheun89) in [#87](https://github.com/crisptech/Latheport/pull/87).
 
 ## 2026-12-26: Latheport 2.0.0, a player, three editors, and Office files with nothing to install
 
