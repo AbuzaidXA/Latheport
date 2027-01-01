@@ -787,8 +787,8 @@ def wave_image(src: Any, edges: np.ndarray, high: int, level: np.ndarray) -> QIm
     if len(table):
         i, j = np.clip(i, 0, len(table) - 1), np.clip(j, 1, len(table))
         pairs = np.stack([i, np.maximum(j, i + 1)], 1).ravel()  # reduceat: the odd pieces are between columns and not used
-        low = np.minimum.reduceat(np.append(table[..., 0].min(1), np.inf), pairs)[::2]
-        top = np.maximum.reduceat(np.append(table[..., 1].max(1), -np.inf), pairs)[::2]
+        low = np.minimum.reduceat(np.concatenate((table[..., 0].min(1), [np.inf])), pairs)[::2]
+        top = np.maximum.reduceat(np.concatenate((table[..., 1].max(1), [-np.inf])), pairs)[::2]
     low, top = np.where(there, low, 0) * level, np.where(there, top, 0) * level
     mid = (high - 1) / 2
     y = np.arange(high)[:, None]

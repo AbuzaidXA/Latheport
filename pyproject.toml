@@ -56,7 +56,7 @@ dependencies = [
 # writes it with converters/sevenz.py. psutil: the update test waits on a process.
 # pycdlib: only a second reader (and the old writer, for comparing) in the ISO tests; Latheport writes ISOs with
 # converters/isowrite.py.
-dev = ["pytest>=8", "pyinstaller>=6", "ruff>=0.16,<0.17", "PyMuPDF>=1.24", "py7zr>=0.22", "psutil", "openpyxl>=3.1", "pycdlib>=1.14"]
+dev = ["pytest>=8", "pyinstaller>=6", "ruff>=0.16,<0.17", "PyMuPDF>=1.24", "py7zr>=0.22", "psutil", "openpyxl>=3.1", "pycdlib>=1.14", "scipy>=1.11"]
 
 [project.urls]
 Source = "https://github.com/crisptech/Latheport"
