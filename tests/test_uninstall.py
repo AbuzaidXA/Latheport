@@ -27,7 +27,7 @@ from latheport.footprint import COLOURS, ENGINES, SETTINGS, Roots
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
 
-from .regsandbox import Sandbox, SandboxError
+from .regsandbox import Sandbox, SandboxError, differences
 
 LAUNCHER = Path(__file__).resolve().parent.parent / "packaging" / "launcher"
 DROP = os.environ.get("LATHEPORT_TEST_DROP_ENTRY", "")  # a control run: this entry left off the list
@@ -695,3 +695,13 @@ def test_the_program_folder_goes_with_all_the_release_put_in_it():
     made = re.findall(r'\bapp / "([^"]+)"', (root / "packaging" / "release.py").read_text(encoding="utf-8"))
     assert {"_internal", "licenses", "LICENSE.txt", "latheport-cli.exe"} <= set(made) <= set(footprint.RELEASE)
     assert selfupdate.READY in footprint.RELEASE and selfupdate.ASIDE in footprint.RELEASE
+
+
+def test_what_counts_as_a_change_of_the_real_keys():
+    run, other = r"S-1\Run", ("OneDrive", 1, "'C:/OneDrive.exe'")
+    assert differences({run: []}, {run: [other]}) == [] and differences({}, {run: [other]}) == []  # another program's
+    assert differences({run: [other]}, {run: []}) == [run] and differences({run: [other]}, {}) == [run]  # theirs, gone
+    assert differences({run: [other]}, {run: [("OneDrive", 1, "'x'")]}) == [run]  # theirs, changed
+    assert differences({run: []}, {run: [("Latheport", 1, "'x'")]}) == [run]
+    assert differences({run: []}, {run: [("a", 1, "'C:/Latheport.exe'")]}) == [run]
+    assert differences({}, {r"S-1\Latheport": []}) == [r"S-1\Latheport"]

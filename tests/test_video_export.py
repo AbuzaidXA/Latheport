@@ -695,6 +695,7 @@ def test_a_card_preset_says_so_when_the_card_has_no_encoder_and_still_makes_the_
     assert video_of(tmp_path / "a.mp4")["codec_name"] == "h264"
 
 
+@pytest.mark.graphics_card
 @pytest.mark.skipif("h264_nvenc" not in ex.encoders(FF) if FF else True, reason="no NVENC encoder here")
 def test_the_graphics_card_encoder_makes_a_good_file(tmp_path):
     p, s = project_of([colour(0, 30, (0.8, 0.3, 0.1))], w=320, h=180)
@@ -762,6 +763,7 @@ def test_a_rate_like_29_97_is_the_broadcast_rate(tmp_path):
     assert video_of(tmp_path / "a.mp4")["r_frame_rate"] == "30000/1001"
 
 
+@pytest.mark.graphics_card
 @pytest.mark.skipif("h264_qsv" not in ex.encoders(FF) if FF else True, reason="no Quick Sync encoder here")
 def test_the_quick_sync_encoder_is_asked_the_way_it_takes_its_quality(tmp_path, monkeypatch):
     monkeypatch.setattr(ex, "encoders", lambda *_a: {"h264_qsv"})
@@ -827,6 +829,7 @@ def test_an_mp4_has_its_index_first_and_hevc_carries_the_tag_players_want(tmp_pa
     assert next(x for x in probe(out, "stream=codec_tag_string")["streams"])["codec_tag_string"] == "hvc1"
 
 
+@pytest.mark.graphics_card
 @NO_H266
 @pytest.mark.parametrize("container", ["mp4", "mkv"])
 def test_an_h266_file_begins_at_its_first_picture_and_can_be_cut_again_to_the_frame(tmp_path, container):

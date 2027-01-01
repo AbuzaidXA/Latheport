@@ -49,7 +49,13 @@ def dump(root, key: str) -> dict[str, list]:
 
 
 def differences(a: dict, b: dict) -> list[str]:
-    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    """The keys that differ. Something new that doesn't name Latheport is another program's (a PC just started has OneDrive
+    add itself to Run); anything of theirs gone or changed, and anything new that names Latheport, counts."""
+    def ours(key: str) -> bool:
+        gone = [v for v in a.get(key, []) if v not in b.get(key, [])]
+        new = [v for v in b.get(key, []) if v not in a.get(key, [])]
+        return key not in b or bool(gone) or any("latheport" in f"{key} {v}".lower() for v in new) or (not new and "latheport" in key.lower())
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k) and ours(k))
 
 
 def _override(handle) -> None:
