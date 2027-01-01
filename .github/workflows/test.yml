@@ -31,7 +31,8 @@ jobs:
         with:
           path: ${{ runner.temp }}\models
           key: smart-models-${{ hashFiles('latheport/smart/__init__.py') }}
-      - run: python -m pytest -q -rs
+      # --capture=sys: what a compiled library prints before it ends the program stays readable (kept back, it was lost)
+      - run: python -X faulthandler -m pytest -q -rs --capture=sys
         env:
           QT_QPA_PLATFORM: offscreen
           LATHEPORT_TEST_MODELS: ${{ runner.temp }}\models

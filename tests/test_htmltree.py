@@ -137,17 +137,22 @@ def test_a_name_that_cannot_be_written_as_one_name_is_left_out():
 
 
 def test_comments_cannot_end_early_or_hold_markup():
-    # --!> ends a comment in browsers and in newer patch releases of Python; older ones read on to -->
-    ends_it = htmltree.parse("<!-- --!><b>x</b>-->").find("b") is not None
-    for raw, want in (("<!-- --!><img src=x onerror=a()> -->",
-                       '<!-- --><img src="x" onerror="a()"/> --&gt;' if ends_it else "<!-- - -!  img src=x onerror=a()  -->"),
+    """What comes out reads back the same and no comment holds markup. Three odd openers are a whole comment to older
+    Pythons and end at once in browsers and in newer patch releases (3.13.17 all three, 3.11.15 the first): what
+    follows is then an ordinary tag, which the cleaner of mail and saved pages sees like any other."""
+    ended = '<img src="x" onerror="a()"/>'
+    for raw, want in (("<!-- --!><img src=x onerror=a()> -->", "<!-- - -!  img src=x onerror=a()  -->"),
                       ("<!--><img src=x onerror=a()>-->", "<!--  img src=x onerror=a() -->"),
                       ("<!---><img src=x onerror=a()>-->", "<!---  img src=x onerror=a() -->"),
                       ("<!-- <!-- --><b>x</b> -->", "<!--  !- - --><b>x</b> --&gt;"),
                       ("<!-- a --- b -->", "<!-- a - - - b -->"), ("<!---->", "<!---->"),
                       ("<!-- a plain note -->text", "<!-- a plain note -->text")):
-        out = htmltree.write(htmltree.parse(raw))
-        assert out == want
+        page = htmltree.parse(raw)
+        out = htmltree.write(page)
+        if page.find("img") is not None:
+            assert re.fullmatch(r"<!--[ -]*-->" + re.escape(ended) + " ?--&gt;", out), out
+        else:
+            assert out == want
         assert htmltree.write(htmltree.parse(out)) == out
         for comment in re.findall(r"<!--(.*?)-->", out):
             assert "<" not in comment and ">" not in comment and "--" not in comment
